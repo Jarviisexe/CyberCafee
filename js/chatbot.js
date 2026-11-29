@@ -11,7 +11,7 @@
           <div class="ai-logo-dot">✨</div>
           <div>
             <strong>DocStudio AI</strong>
-            <span>Gemini Assistant • Tool Control</span>
+            <span>Full Gemini • Free Photo Studio</span>
           </div>
         </div>
         <div class="ai-head-actions">
@@ -23,14 +23,17 @@
 
       <div class="ai-messages" id="aiMessages">
         <div class="ai-msg bot">Namaste! Main <b>DocStudio AI</b> hoon ✨
-Yahan aap photo upload/paste karke edit kara sakte ho, sawal puch sakte ho, ya seedha bol kar koi bhi tool (Passport, Aadhaar, Card Print, Resize, Age) open aur control kar sakte ho.</div>
+Yahan aap kuch bhi puch sakte ho ya koi bhi photo upload karke seedha bol sakte ho:
+• "Iska background remove karo" / "Blue background lagao"
+• "Is photo ko sharpen / bright / B&W / rotate / PDF banao"
+• "Isko 100KB mein compress karo" ya "Passport mein daalo"</div>
       </div>
 
       <div class="ai-quick-prompts">
-        <button class="ai-quick-btn" data-prompt="Passport photo tool open karo">📸 Passport Open</button>
-        <button class="ai-quick-btn" data-prompt="Is photo ko passport mein daal do">➡️ Send to Passport</button>
-        <button class="ai-quick-btn" data-prompt="Is photo ko B&W karo">🎨 Photo B&W</button>
-        <button class="ai-quick-btn" data-prompt="Is photo ko 100KB mein resize karo">📐 Resize 100KB</button>
+        <button class="ai-quick-btn" data-prompt="Is photo ka background remove karo">🪄 Remove BG</button>
+        <button class="ai-quick-btn" data-prompt="Is photo mein pure white background lagao">⬜ White BG</button>
+        <button class="ai-quick-btn" data-prompt="Is photo ko passport size crop aur sharpen karo">📸 Passport Fix</button>
+        <button class="ai-quick-btn" data-prompt="Is photo ko 100KB mein compress karo">📐 100KB</button>
       </div>
 
       <div class="ai-footer">
@@ -43,7 +46,7 @@ Yahan aap photo upload/paste karke edit kara sakte ho, sawal puch sakte ho, ya s
           <div class="ai-input-row">
             <input type="file" id="aiFileInput" accept="image/*" hidden />
             <button class="ai-icon-btn" id="aiUploadBtn" type="button" title="Attach Photo" style="height:42px; padding:0 12px;">📎</button>
-            <textarea id="aiTextInput" class="ai-textarea" rows="1" placeholder="Ask Gemini or type a tool command..."></textarea>
+            <textarea id="aiTextInput" class="ai-textarea" rows="1" placeholder="Ask anything or edit your photo..."></textarea>
             <button class="ai-send-btn" id="aiSendBtn" type="button">Send</button>
           </div>
         </div>
@@ -73,6 +76,7 @@ Yahan aap photo upload/paste karke edit kara sakte ho, sawal puch sakte ho, ya s
   let pendingImage = null;
   let lastImageFile = null;
   let isBusy = false;
+  let removeBgFn = null;
 
   function openChat() {
     drawer.classList.add("open");
@@ -158,13 +162,12 @@ Yahan aap photo upload/paste karke edit kara sakte ho, sawal puch sakte ho, ya s
   });
   sendBtn.addEventListener("click", sendMessage);
 
-  function compressImageForChat(file) {
+  function compressImageForChat(file, maxDim = 1024) {
     return new Promise((resolve, reject) => {
       const url = URL.createObjectURL(file);
       const img = new Image();
       img.onload = () => {
         URL.revokeObjectURL(url);
-        const maxDim = 1024;
         let w = img.width, h = img.height;
         if (w > maxDim || h > maxDim) {
           const r = Math.min(maxDim / w, maxDim / h);
@@ -174,7 +177,7 @@ Yahan aap photo upload/paste karke edit kara sakte ho, sawal puch sakte ho, ya s
         const c = document.createElement("canvas");
         c.width = w; c.height = h;
         c.getContext("2d").drawImage(img, 0, 0, w, h);
-        const dataUrl = c.toDataURL("image/jpeg", 0.88);
+        const dataUrl = c.toDataURL("image/jpeg", 0.90);
         resolve({
           file,
           dataUrl,
@@ -215,7 +218,7 @@ Yahan aap photo upload/paste karke edit kara sakte ho, sawal puch sakte ho, ya s
 
   function sendFileToTool(tool, file, opts = {}) {
     if (!file) {
-      if (window.showToast) window.showToast("Pehle chat mein photo attach karein");
+      appendBotMessage("Pehle chat mein ek photo upload ya paste karein.", null, null, true);
       return;
     }
     if (tool === "passport") {
@@ -244,31 +247,231 @@ Yahan aap photo upload/paste karke edit kara sakte ho, sawal puch sakte ho, ya s
     if (drawer.classList.contains("fullscreen")) toggleFullscreen();
   }
 
-  async function applyChatImageEdit(effect) {
-    if (!lastImageFile) return;
+  // Lazy-loaded Free AI Background Removal (0 load impact until requested)
+  async function runChatRemoveBg(bgColor = "transparent") {
+    if (!lastImageFile) {
+      appendBotMessage("Pehle chat mein photo upload karein jiska background remove karna hai.", null, null, true);
+      return;
+    }
+
+    const statusMsg = appendBotMessage("🪄 Background remove ho raha hai (First time AI model load hone mein kuch seconds lag sakte hain)...");
+
+    try {
+      if (!removeBgFn) {
+        const mod = await import("https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.7.0/+esm");
+        removeBgFn = mod.removeBackground || mod.default;
+      }
+
+      const blob = await removeBgFn(lastImageFile, {
+        model: "isnet_fp16",
+        output: { format: "image/png", type: "foreground" },
+        progress: (key, current, total) => {
+          if (total > 0) {
+            const pct = Math.min(99, Math.max(5, Math.round((current / total) * 100)));
+            statusMsg.firstChild.textContent = `🪄 Background removing... ${pct}%`;
+          }
+        }
+      });
+
+      const fgUrl = URL.createObjectURL(blob);
+      const img = new Image();
+      img.onload = () => {
+        URL.revokeObjectURL(fgUrl);
+        const c = document.createElement("canvas");
+        c.width = img.width;
+        c.height = img.height;
+        const ctx = c.getContext("2d");
+
+        const isTransparent = !bgColor || bgColor === "transparent";
+        if (!isTransparent) {
+          ctx.fillStyle = bgColor;
+          ctx.fillRect(0, 0, c.width, c.height);
+        }
+        ctx.drawImage(img, 0, 0);
+
+        const mime = isTransparent ? "image/png" : "image/jpeg";
+        const ext = isTransparent ? "png" : "jpg";
+        c.toBlob((outBlob) => {
+          statusMsg.remove();
+          const outFile = new File([outBlob], `bg-removed.${ext}`, { type: mime });
+          lastImageFile = outFile;
+          const previewUrl = URL.createObjectURL(outBlob);
+          const label = isTransparent ? "Transparent PNG ready!" : `Background changed (${bgColor}) ready!`;
+          appendBotMessage(label, previewUrl, outFile);
+        }, mime, 0.95);
+      };
+      img.src = fgUrl;
+    } catch (err) {
+      statusMsg.remove();
+      appendBotMessage("Background remove failed: " + (err.message || "Network error"), null, null, true);
+    }
+  }
+
+  // Calls Gemini Nano Banana (/api/image-edit) if billing enabled
+  async function runGeminiAiImageEdit(prompt) {
+    const statusMsg = appendBotMessage("🎨 Gemini AI Image Engine par request bhej raha hoon...");
+    try {
+      let packed = null;
+      if (lastImageFile) {
+        packed = await compressImageForChat(lastImageFile, 1024);
+      }
+
+      const res = await fetch("/api/image-edit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt,
+          image: packed ? { mimeType: packed.mimeType, data: packed.base64 } : null
+        })
+      });
+
+      const data = await res.json();
+      statusMsg.remove();
+
+      if (!data.ok || !data.image) {
+        if (data.billingRequired) {
+          appendBotMessage(
+            "⚠️ Google Gemini ke Free API Key par AI Image Generation / Complex Edit (kapde badalna, naya photo banana) band hai — iske liye Google AI Studio mein Billing ON karni hoti hai.\n\nLekin **Background Remove, BG Color Change, Crop, Sharpen, B&W, Bright, Rotate, Resize to KB, PDF** sab abhi 100% FREE chalenge!",
+            null,
+            null,
+            true
+          );
+        } else {
+          appendBotMessage(data.error || "AI image edit fail hua.", null, null, true);
+        }
+        return;
+      }
+
+      const bin = atob(data.image.data);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const outBlob = new Blob([bytes], { type: data.image.mimeType || "image/png" });
+      const outFile = new File([outBlob], `gemini-edit.png`, { type: outBlob.type });
+      lastImageFile = outFile;
+      const previewUrl = URL.createObjectURL(outBlob);
+      appendBotMessage(data.text || "✨ AI Edited Image ready!", previewUrl, outFile);
+    } catch (err) {
+      statusMsg.remove();
+      appendBotMessage("Image edit error: " + err.message, null, null, true);
+    }
+  }
+
+  async function applyChatImageEdit(effect, action = {}) {
+    if (!lastImageFile) {
+      appendBotMessage("Pehle chat mein ek photo upload karein.", null, null, true);
+      return;
+    }
+
     const url = URL.createObjectURL(lastImageFile);
     const img = new Image();
-    img.onload = () => {
+    img.onload = async () => {
       URL.revokeObjectURL(url);
+
+      if (effect === "to_pdf") {
+        if (!window.jspdf?.jsPDF) {
+          appendBotMessage("PDF engine load ho raha hai, 2 second baad try karein.", null, null, true);
+          return;
+        }
+        const { jsPDF } = window.jspdf;
+        const orient = img.width > img.height ? "l" : "p";
+        const pdf = new jsPDF({ orientation: orient, unit: "mm", format: "a4" });
+        const pageW = orient === "l" ? 297 : 210;
+        const pageH = orient === "l" ? 210 : 297;
+        const margin = 10;
+        const s = Math.min((pageW - margin * 2) / img.width, (pageH - margin * 2) / img.height);
+        const w = img.width * s, h = img.height * s;
+        const c = document.createElement("canvas");
+        c.width = img.width; c.height = img.height;
+        c.getContext("2d").drawImage(img, 0, 0);
+        pdf.addImage(c.toDataURL("image/jpeg", 0.92), "JPEG", (pageW - w) / 2, (pageH - h) / 2, w, h);
+        pdf.save(`photo-${Date.now()}.pdf`);
+        appendBotMessage("📄 PDF download ho gaya!");
+        return;
+      }
+
+      if (effect === "compress_kb") {
+        const targetKb = Math.max(10, Number(action.kb) || 100);
+        const targetBytes = targetKb * 1024;
+        let scale = 1.0, bestBlob = null;
+        for (let pass = 0; pass < 7; pass++) {
+          const c = document.createElement("canvas");
+          c.width = Math.max(60, Math.round(img.width * scale));
+          c.height = Math.max(60, Math.round(img.height * scale));
+          const ctx = c.getContext("2d");
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, c.width, c.height);
+          ctx.drawImage(img, 0, 0, c.width, c.height);
+          let lo = 0.15, hi = 0.94, hit = false;
+          for (let i = 0; i < 7; i++) {
+            const mid = (lo + hi) / 2;
+            const b = await new Promise((r) => c.toBlob(r, "image/jpeg", mid));
+            if (b.size <= targetBytes) { bestBlob = b; lo = mid; hit = true; }
+            else hi = mid;
+          }
+          if (hit) break;
+          scale *= 0.72;
+        }
+        if (bestBlob) {
+          const outFile = new File([bestBlob], `compressed-${targetKb}kb.jpg`, { type: "image/jpeg" });
+          lastImageFile = outFile;
+          const kbSize = (bestBlob.size / 1024).toFixed(1);
+          appendBotMessage(`📐 Compressed to ${kbSize} KB!`, URL.createObjectURL(bestBlob), outFile);
+        }
+        return;
+      }
+
       const c = document.createElement("canvas");
       const ctx = c.getContext("2d");
-      if (effect === "rotate90") {
-        c.width = img.height; c.height = img.width;
+
+      if (effect === "rotate90" || effect === "rotate180") {
+        const deg = effect === "rotate180" ? 180 : 90;
+        c.width = deg === 90 ? img.height : img.width;
+        c.height = deg === 90 ? img.width : img.height;
         ctx.translate(c.width / 2, c.height / 2);
-        ctx.rotate(Math.PI / 2);
+        ctx.rotate((deg * Math.PI) / 180);
         ctx.drawImage(img, -img.width / 2, -img.height / 2);
+      } else if (effect === "fliph" || effect === "flipv") {
+        c.width = img.width; c.height = img.height;
+        ctx.translate(effect === "fliph" ? c.width : 0, effect === "flipv" ? c.height : 0);
+        ctx.scale(effect === "fliph" ? -1 : 1, effect === "flipv" ? -1 : 1);
+        ctx.drawImage(img, 0, 0);
+      } else if (effect === "crop_passport") {
+        // Center-crop to 1.2 : 1.5 (4:5) at 720x900
+        c.width = 720; c.height = 900;
+        const scale = Math.max(720 / img.width, 900 / img.height);
+        const dw = img.width * scale, dh = img.height * scale;
+        ctx.drawImage(img, (720 - dw) / 2, (900 - dh) / 2, dw, dh);
+      } else if (effect === "sharpen") {
+        c.width = img.width; c.height = img.height;
+        ctx.drawImage(img, 0, 0);
+        const imgData = ctx.getImageData(0, 0, c.width, c.height);
+        const pix = imgData.data;
+        const copy = new Uint8ClampedArray(pix);
+        const w = c.width, h = c.height;
+        for (let y = 1; y < h - 1; y++) {
+          for (let x = 1; x < w - 1; x++) {
+            const i = (y * w + x) * 4;
+            for (let ch = 0; ch < 3; ch++) {
+              const center = copy[i + ch];
+              const avg = (copy[i - 4 + ch] + copy[i + 4 + ch] + copy[i - w * 4 + ch] + copy[i + w * 4 + ch]) * 0.25;
+              pix[i + ch] = Math.max(0, Math.min(255, center + (center - avg) * 0.7));
+            }
+          }
+        }
+        ctx.putImageData(imgData, 0, 0);
       } else {
         c.width = img.width; c.height = img.height;
         if (effect === "bw") ctx.filter = "grayscale(1) contrast(1.15)";
-        else if (effect === "bright") ctx.filter = "brightness(1.14) contrast(1.06)";
-        else if (effect === "contrast") ctx.filter = "contrast(1.25) saturate(1.1)";
+        else if (effect === "bright") ctx.filter = "brightness(1.15) contrast(1.06)";
+        else if (effect === "contrast") ctx.filter = "contrast(1.28) saturate(1.12)";
+        else if (effect === "blur") ctx.filter = "blur(4px)";
         ctx.drawImage(img, 0, 0);
       }
+
       c.toBlob((blob) => {
         const editedFile = new File([blob], `edited-${effect}.jpg`, { type: "image/jpeg" });
         lastImageFile = editedFile;
-        const previewUrl = URL.createObjectURL(blob);
-        appendBotMessage(`Edited (${effect}) ready! Neeche se download karein ya tool mein bhejein:`, previewUrl, editedFile);
+        appendBotMessage(`Edited (${effect}) ready!`, URL.createObjectURL(blob), editedFile);
       }, "image/jpeg", 0.94);
     };
     img.src = url;
@@ -277,6 +480,15 @@ Yahan aap photo upload/paste karke edit kara sakte ho, sawal puch sakte ho, ya s
   function executeAction(action) {
     if (!action || !action.type) return;
     switch (action.type) {
+      case "remove_bg":
+        runChatRemoveBg(action.bg || "transparent");
+        break;
+      case "ai_image_edit":
+        runGeminiAiImageEdit(action.prompt || "Enhance this image");
+        break;
+      case "edit_chat_image":
+        applyChatImageEdit(action.effect || "bw", action);
+        break;
       case "open_tab":
         if (action.tab && window.switchTab) {
           window.switchTab(action.tab);
@@ -335,9 +547,6 @@ Yahan aap photo upload/paste karke edit kara sakte ho, sawal puch sakte ho, ya s
         if (btn) btn.click();
         break;
       }
-      case "edit_chat_image":
-        applyChatImageEdit(action.effect || "bw");
-        break;
       case "calc_age": {
         window.switchTab("ageTab");
         const dobEl = document.getElementById("ageDobText");
@@ -375,7 +584,7 @@ Yahan aap photo upload/paste karke edit kara sakte ho, sawal puch sakte ho, ya s
       dl.onclick = () => {
         const a = document.createElement("a");
         a.href = URL.createObjectURL(fileRef);
-        a.download = fileRef.name || "edited.jpg";
+        a.download = fileRef.name || "edited.png";
         a.click();
       };
       bar.appendChild(dl);
@@ -455,15 +664,19 @@ Yahan aap photo upload/paste karke edit kara sakte ho, sawal puch sakte ho, ya s
 
       let replyText = data.reply || "";
       const match = replyText.match(/\[\[ACTION:(\{.*?\})\]\]/s);
+      let actionObj = null;
       if (match) {
         replyText = replyText.replace(match[0], "").trim();
         try {
-          const actionObj = JSON.parse(match[1]);
-          executeAction(actionObj);
+          actionObj = JSON.parse(match[1]);
         } catch {}
       }
 
-      appendBotMessage(replyText || "Done!");
+      if (replyText) appendBotMessage(replyText);
+      else if (!actionObj) appendBotMessage("Done!");
+
+      if (actionObj) executeAction(actionObj);
+
       chatHistory.push({ role: "user", text: text || "[Photo attached]" });
       chatHistory.push({ role: "model", text: replyText || "Done!" });
       if (chatHistory.length > 16) chatHistory = chatHistory.slice(-16);
