@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>DocStudio Pro</title>
+  <title>DocStudio Pro — Dark SaaS Print & Document Suite</title>
   <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
@@ -27,17 +27,21 @@
 
   <nav class="top-nav" role="navigation">
     <button class="nav-link tab-btn active" data-tab="homeTab" onclick="switchTab('homeTab', this)">Home</button>
-    <button class="nav-link" onclick="switchTab('homeTab'); document.getElementById('popularToolsSec').scrollIntoView({behavior:'smooth'});">Tools</button>
-    <button class="nav-link" onclick="switchTab('homeTab'); document.getElementById('utilityToolsSec').scrollIntoView({behavior:'smooth'});">Utility</button>
-    <span class="nav-pill">300 DPI</span>
+    <button class="nav-link" onclick="switchTab('homeTab'); document.getElementById('popularToolsSec').scrollIntoView({behavior:'smooth'});">Popular Tools</button>
+    <button class="nav-link" onclick="switchTab('homeTab'); document.getElementById('utilityToolsSec').scrollIntoView({behavior:'smooth'});">Utility Tools</button>
+    <button class="nav-link" onclick="switchTab('homeTab')">All Tools</button>
+    <span class="nav-pill">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+      300 DPI
+    </span>
   </nav>
 </header>
 
 <main class="container">
-  <!-- HOMEPAGE -->
+  <!-- HOMEPAGE: BENTO CARD GRID ONLY -->
   <section id="homeTab" class="tab-view active">
     <div class="bento-section" id="popularToolsSec">
-      <h2 class="bento-title">Tools</h2>
+      <h2 class="bento-title">Popular Tools</h2>
       <div class="bento-grid">
         <div class="bento-card bento-main-card" onclick="switchTab('cardPrintTab')">
           <span class="bento-main-badge">MAIN</span>
@@ -45,7 +49,7 @@
             <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/><path d="M12 10v9"/><path d="M6 15h3"/></svg>
           </div>
           <h3>Card Print (PDF)</h3>
-          <p>e-Aadhaar PDF • 1–3 Cards A4</p>
+          <p>Unlock password e-Aadhaar PDF, auto-crop bottom scissor card (1–3 cards on A4) &amp; resize borders.</p>
         </div>
 
         <div class="bento-card" onclick="switchTab('aadhaarTab')">
@@ -53,7 +57,7 @@
             <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M14 9h4M14 13h4M7 16h10"/></svg>
           </div>
           <h3>Aadhaar (A4)</h3>
-          <p>Front &amp; Back • Filters</p>
+          <p>Scan Front &amp; Back card photos, apply CamScanner / B&amp;W Xerox filter &amp; align cleanly on A4.</p>
         </div>
 
         <div class="bento-card" onclick="switchTab('passportTab')">
@@ -61,7 +65,7 @@
             <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
           </div>
           <h3>Passport Photo</h3>
-          <p>6/Row (1–5) • 3+3 • 2+2+2</p>
+          <p>Create 1.2"×1.5" A4 passport sheets at 300 DPI — Person (1–5), 2 Person (3+3) &amp; Multiperson (2+2+2).</p>
         </div>
 
         <div class="bento-card" onclick="switchTab('multiTab')">
@@ -70,7 +74,7 @@
             <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
           </div>
           <h3>Multi-Page A4</h3>
-          <p>Combine up to 50 Pages</p>
+          <p>Combine up to 50 scanned pages, Aadhaar sheets &amp; passport sheets into one PDF or JPG ZIP.</p>
         </div>
 
         <div class="bento-card" onclick="switchTab('resizeTab')">
@@ -78,26 +82,26 @@
             <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
           </div>
           <h3>PDF / JPG Resize</h3>
-          <p>Target KB / MB</p>
+          <p>Compress PDF, JPG or PNG to exact target KB/MB size, rename file &amp; download instantly.</p>
         </div>
       </div>
     </div>
 
     <div class="bento-section" id="utilityToolsSec">
-      <h2 class="bento-title">Utility</h2>
+      <h2 class="bento-title">Utility &amp; Calculators</h2>
       <div class="bento-grid">
         <div class="bento-card" onclick="switchTab('ageTab')">
           <div class="bento-icon">
-            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01"/></svg>
           </div>
           <h3>Age Calculator</h3>
-          <p>Years • Months • Days</p>
+          <p>Type DOB manually (DD/MM/YYYY) or select from calendar to get exact Years, Months &amp; Days.</p>
         </div>
       </div>
     </div>
   </section>
 
-  <!-- BREADCRUMB -->
+  <!-- BACK ARROW + HOMEPAGE BAR -->
   <div class="tool-breadcrumb" id="toolBreadcrumb" style="display:none;">
     <div class="breadcrumb-left">
       <button class="back-home-btn" onclick="switchTab('homeTab')">
@@ -106,7 +110,7 @@
       </button>
       <button class="back-home-btn home-pill" onclick="switchTab('homeTab')">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
-        Home
+        Homepage
       </button>
     </div>
     <span class="active-tool-label" id="activeToolTitle">Tool</span>
@@ -117,17 +121,20 @@
     <div class="workspace">
       <aside class="panel">
         <div class="section-header">
-          <span class="step-title"><span class="step-num">01</span> Upload</span>
+          <span class="step-title"><span class="step-num">01</span> Upload Cards</span>
           <label class="inline-check">
-            <input type="checkbox" id="autoSetCheck" checked /> Auto-Set
+            <input type="checkbox" id="autoSetCheck" checked /> Auto-Set A4
           </label>
         </div>
 
         <input type="file" id="aadhaarFileInput" accept="image/*" multiple hidden />
         <div class="drop-zone" id="aadhaarDropZone">
-          <div class="drop-icon">📤</div>
-          <div class="drop-title">Drop / Paste / Select</div>
-          <span class="status-pill" id="nextSlotBadge">Next: FRONT</span>
+          <div class="drop-icon">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          </div>
+          <div class="drop-title">Select, Drop or Paste Card</div>
+          <div class="drop-sub">Supports Front &amp; Back images</div>
+          <span class="status-pill" id="nextSlotBadge">Next Target: FRONT</span>
         </div>
 
         <div class="slots-grid">
@@ -136,7 +143,7 @@
               <span>FRONT</span>
               <span id="frontStatus" class="slot-state">Empty</span>
             </div>
-            <div class="slot-preview" id="frontPreviewBox">Empty</div>
+            <div class="slot-preview" id="frontPreviewBox">No Image</div>
             <div class="slot-btns">
               <button class="mini-btn" onclick="event.stopPropagation(); openRecropAadhaar('front')">Crop</button>
               <button class="mini-btn" onclick="event.stopPropagation(); rotateAadhaar('front')">90°</button>
@@ -149,7 +156,7 @@
               <span>BACK</span>
               <span id="backStatus" class="slot-state">Empty</span>
             </div>
-            <div class="slot-preview" id="backPreviewBox">Empty</div>
+            <div class="slot-preview" id="backPreviewBox">No Image</div>
             <div class="slot-btns">
               <button class="mini-btn" onclick="event.stopPropagation(); openRecropAadhaar('back')">Crop</button>
               <button class="mini-btn" onclick="event.stopPropagation(); rotateAadhaar('back')">90°</button>
@@ -159,15 +166,15 @@
         </div>
 
         <div class="quick-row">
-          <button class="mini-btn" onclick="swapAadhaarSides()">⇄ Swap</button>
-          <button class="mini-btn danger" onclick="clearAllAadhaar()">Clear</button>
+          <button class="mini-btn" onclick="swapAadhaarSides()">⇄ Swap Sides</button>
+          <button class="mini-btn danger" onclick="clearAllAadhaar()">Clear All</button>
         </div>
 
         <div class="control-group">
-          <span class="step-title"><span class="step-num">02</span> Filter</span>
+          <span class="step-title"><span class="step-num">02</span> Enhancement Filter</span>
           <div class="pill-group mt-8">
             <button class="pill-btn active" data-filter="magic" onclick="setAadhaarFilter('magic', this)">CamScanner</button>
-            <button class="pill-btn" data-filter="bw" onclick="setAadhaarFilter('bw', this)">B&amp;W</button>
+            <button class="pill-btn" data-filter="bw" onclick="setAadhaarFilter('bw', this)">B&amp;W Xerox</button>
             <button class="pill-btn" data-filter="bright" onclick="setAadhaarFilter('bright', this)">Bright</button>
             <button class="pill-btn" data-filter="original" onclick="setAadhaarFilter('original', this)">Original</button>
           </div>
@@ -179,38 +186,41 @@
         </div>
 
         <div class="control-group">
-          <span class="step-title"><span class="step-num">03</span> Size</span>
+          <span class="step-title"><span class="step-num">03</span> Layout &amp; Size</span>
           <div class="pill-group three mt-8">
             <button class="pill-btn" data-size="small" onclick="setSize('small', this)">Small</button>
             <button class="pill-btn active" data-size="medium" onclick="setSize('medium', this)">Medium</button>
             <button class="pill-btn" data-size="large" onclick="setSize('large', this)">Large</button>
           </div>
           <div class="slider-row">
-            <span>Top</span>
+            <span>Top Margin</span>
             <input type="range" id="topMarginSlider" min="10" max="70" value="20" oninput="scheduleA4Render()" />
           </div>
           <div class="slider-row">
-            <span>Gap</span>
+            <span>Card Gap</span>
             <input type="range" id="gapSlider" min="5" max="50" value="14" oninput="scheduleA4Render()" />
           </div>
           <label class="checkbox-row">
             <input type="checkbox" id="borderCheck" checked onchange="renderA4()" />
-            Border
+            Show cut border around cards
           </label>
         </div>
 
         <div class="action-bar">
-          <button class="btn-main btn-success span-2" onclick="printAadhaar()">🖨️ Print A4</button>
-          <button class="btn-main btn-danger" onclick="downloadAadhaarPDF()">📄 PDF</button>
-          <button class="btn-main btn-primary" onclick="downloadAadhaarJPG()">🖼️ JPG</button>
-          <button class="btn-main btn-purple span-2" onclick="addAadhaarToMultiPage()">➕ Multi-Page</button>
+          <button class="btn-main btn-success span-2" onclick="printAadhaar()">🖨️ Print A4 Sheet</button>
+          <button class="btn-main btn-danger" onclick="downloadAadhaarPDF()">📄 Export PDF</button>
+          <button class="btn-main btn-primary" onclick="downloadAadhaarJPG()">🖼️ Export JPG</button>
+          <button class="btn-main btn-purple span-2" onclick="addAadhaarToMultiPage()">➕ Add Sheet to Multi-Page</button>
         </div>
       </aside>
 
       <div class="panel studio-panel">
         <div class="studio-toolbar">
-          <strong>A4 Preview</strong>
-          <span class="studio-badge">210 × 297 mm</span>
+          <div>
+            <strong>A4 Sheet Preview</strong>
+            <span class="studio-meta">210 × 297 mm • Portrait</span>
+          </div>
+          <span class="studio-badge">Live Render</span>
         </div>
         <div class="a4-container">
           <canvas id="a4PreviewCanvas" width="840" height="1188"></canvas>
@@ -221,13 +231,26 @@
 
   <!-- TAB 2: CARD PRINT -->
   <section id="cardPrintTab" class="tab-view">
+    <div class="info-strip">
+      <div class="info-strip-title">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>
+        e-Aadhaar Joint Card Print Studio
+      </div>
+      <div class="info-badges">
+        <span class="info-chip">Each Side: 8.56 × 5.40 cm (3.37" × 2.13")</span>
+        <span class="info-chip">Up to 3 Cards on A4</span>
+        <span class="info-chip">300 DPI • PDF Unlock</span>
+      </div>
+    </div>
+
     <div class="workspace">
       <aside class="panel">
         <div class="section-header">
-          <span class="step-title"><span class="step-num">01</span> Cards &amp; Upload</span>
+          <span class="step-title"><span class="step-num">01</span> Cards on A4 &amp; PDF Upload</span>
           <button class="mini-btn danger" id="cpClearBtn" style="flex:0; padding:4px 10px; display:none;" onclick="clearCardPrintSlot()">Clear</button>
         </div>
 
+        <div class="control-label">How many Aadhaar Cards on A4?</div>
         <div class="pill-group three mb-10" id="cpCountGroup">
           <button class="pill-btn active" data-cpcount="1" onclick="setCpCardCount(1, this)">1 Card</button>
           <button class="pill-btn" data-cpcount="2" onclick="setCpCardCount(2, this)">2 Cards</button>
@@ -236,26 +259,29 @@
 
         <div id="cpSlotTabsWrap" style="display:none; margin-bottom:10px;">
           <div class="pill-group three" id="cpSlotTabs">
-            <button class="pill-btn active" id="cpSlotTab0" onclick="selectCpSlot(0)">1</button>
-            <button class="pill-btn" id="cpSlotTab1" onclick="selectCpSlot(1)">2</button>
-            <button class="pill-btn" id="cpSlotTab2" onclick="selectCpSlot(2)" style="display:none;">3</button>
+            <button class="pill-btn active" id="cpSlotTab0" onclick="selectCpSlot(0)">Card 1</button>
+            <button class="pill-btn" id="cpSlotTab1" onclick="selectCpSlot(1)">Card 2</button>
+            <button class="pill-btn" id="cpSlotTab2" onclick="selectCpSlot(2)" style="display:none;">Card 3</button>
           </div>
           <div class="quick-row mt-8" style="margin-bottom:10px; padding-bottom:10px;">
-            <button class="mini-btn" onclick="copyCpCard1ToAll()">📋 Copy to All</button>
-            <button class="mini-btn" onclick="autoArrangeCpCards()">✨ Stack</button>
+            <button class="mini-btn" onclick="copyCpCard1ToAll()">📋 Copy Card 1 to All</button>
+            <button class="mini-btn" onclick="autoArrangeCpCards()">✨ Auto Stack Layout</button>
           </div>
         </div>
 
         <input type="file" id="cpFileInput" accept=".pdf,application/pdf,image/*" hidden />
         <div class="drop-zone" id="cpDropZone" onclick="document.getElementById('cpFileInput').click()">
-          <div class="drop-icon">📄</div>
-          <div class="drop-title" id="cpDropTitle">Upload PDF / Image</div>
+          <div class="drop-icon">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 12 15 15"/></svg>
+          </div>
+          <div class="drop-title" id="cpDropTitle">Upload e-Aadhaar PDF (or Image)</div>
+          <div class="drop-sub">Password PDF supported • Auto-crops bottom scissor card</div>
         </div>
 
         <div class="file-meta-card" id="cpFileMeta">
           <div class="file-meta-info">
             <div class="file-meta-name" id="cpFileName">aadhaar.pdf</div>
-            <div class="file-meta-sub" id="cpFileSub">300 DPI</div>
+            <div class="file-meta-sub" id="cpFileSub">Ready • 300 DPI</div>
           </div>
           <div id="cpPageNavWrap" style="display:none; align-items:center; gap:6px;">
             <span style="font-size:0.72rem; color:var(--text-muted);">Page</span>
@@ -265,79 +291,79 @@
 
         <div class="joint-card-box">
           <div class="slot-header">
-            <span id="cpSlotHeaderLabel">CARD</span>
+            <span id="cpSlotHeaderLabel">EXTRACTED BOTTOM CARD (JOINT FRONT + BACK)</span>
             <span id="cpCardStatus" class="slot-state">Empty</span>
           </div>
-          <div class="joint-preview" id="cpCardPreview">Empty</div>
+          <div class="joint-preview" id="cpCardPreview">No Card Loaded</div>
           <div class="slot-btns">
-            <button class="mini-btn" onclick="openCardPrintCrop()">✂️ Crop</button>
-            <button class="mini-btn" onclick="reAutoDetectBottomCard()">🎯 Scissor</button>
+            <button class="mini-btn" onclick="openCardPrintCrop()">✂️ Zoom Crop</button>
+            <button class="mini-btn" onclick="reAutoDetectBottomCard()">🎯 Auto Scissor</button>
             <button class="mini-btn" onclick="rotateCardPrint()">↻ 90°</button>
           </div>
         </div>
 
         <div class="control-group mt-14">
-          <span class="step-title"><span class="step-num">02</span> Mode &amp; Border</span>
+          <span class="step-title"><span class="step-num">02</span> Card Size &amp; Stroke Border</span>
           <div class="pill-group mt-8" id="cpModeGroup">
-            <button class="pill-btn active" data-cpmode="joint" onclick="setCpCardMode('joint', this)">Joint (17.12×5.4)</button>
-            <button class="pill-btn" data-cpmode="single" onclick="setCpCardMode('single', this)">Single (8.56×5.4)</button>
+            <button class="pill-btn active" data-cpmode="joint" onclick="setCpCardMode('joint', this)">Joint Front+Back (17.12×5.4cm)</button>
+            <button class="pill-btn" data-cpmode="single" onclick="setCpCardMode('single', this)">Single Card (8.56×5.4cm)</button>
           </div>
           <label class="checkbox-row">
             <input type="checkbox" id="cpBorderCheck" checked onchange="renderCardPrintA4()" />
-            Border Stroke
+            Enable Outer Border Stroke (All Cards)
           </label>
           <div class="slider-row">
-            <span>Stroke</span>
+            <span>Stroke Width</span>
             <input type="range" id="cpBorderWidthSlider" min="1" max="10" value="3" oninput="onCpBorderSlide()" />
             <span id="cpBorderWidthVal" class="val-tag">3 px</span>
           </div>
           <div class="input-row mt-8" style="justify-content:space-between;">
-            <span style="font-size:0.78rem; font-weight:600; color:var(--text-muted);">Color:</span>
+            <span style="font-size:0.78rem; font-weight:600; color:var(--text-muted);">Stroke Color:</span>
             <div style="display:flex; align-items:center; gap:6px;">
-              <button class="color-dot active" data-cpcolor="#000000" style="background:#000000;" onclick="setCpBorderColor('#000000', this)"></button>
-              <button class="color-dot" data-cpcolor="#334155" style="background:#334155;" onclick="setCpBorderColor('#334155', this)"></button>
-              <button class="color-dot" data-cpcolor="#2563eb" style="background:#2563eb;" onclick="setCpBorderColor('#2563eb', this)"></button>
-              <button class="color-dot" data-cpcolor="#7c3aed" style="background:#7c3aed;" onclick="setCpBorderColor('#7c3aed', this)"></button>
-              <input type="color" id="cpBorderColorInput" value="#000000" onchange="onCpCustomColor(this.value)" style="width:28px; height:26px; border:none; background:none; cursor:pointer;" />
+              <button class="color-dot active" data-cpcolor="#000000" style="background:#000000;" onclick="setCpBorderColor('#000000', this)" title="Black"></button>
+              <button class="color-dot" data-cpcolor="#334155" style="background:#334155;" onclick="setCpBorderColor('#334155', this)" title="Slate"></button>
+              <button class="color-dot" data-cpcolor="#2563eb" style="background:#2563eb;" onclick="setCpBorderColor('#2563eb', this)" title="Electric Blue"></button>
+              <button class="color-dot" data-cpcolor="#7c3aed" style="background:#7c3aed;" onclick="setCpBorderColor('#7c3aed', this)" title="Purple"></button>
+              <input type="color" id="cpBorderColorInput" value="#000000" onchange="onCpCustomColor(this.value)" style="width:28px; height:26px; border:none; background:none; cursor:pointer;" title="Custom Color" />
             </div>
           </div>
         </div>
 
         <div class="control-group">
           <div class="section-header" style="margin-bottom:6px;">
-            <span class="step-title"><span class="step-num">03</span> Position</span>
-            <button class="mini-btn" style="flex:0; padding:4px 9px;" onclick="resetCpCardSize()">↺ Reset</button>
+            <span class="step-title"><span class="step-num">03</span> A4 Placement (Slightly Left)</span>
+            <button class="mini-btn" style="flex:0; padding:4px 9px;" onclick="resetCpCardSize()">↺ Reset 8.56×5.4</button>
           </div>
           <div class="slider-row">
-            <span>Left</span>
+            <span>Left Offset</span>
             <input type="range" id="cpLeftMarginSlider" min="2" max="110" value="10" oninput="onCpMarginSlide()" />
             <span id="cpLeftMarginVal" class="val-tag">10mm</span>
           </div>
           <div class="slider-row">
-            <span>Top</span>
+            <span>Top Position</span>
             <input type="range" id="cpTopMarginSlider" min="2" max="230" value="14" oninput="onCpMarginSlide()" />
             <span id="cpTopMarginVal" class="val-tag">14mm</span>
           </div>
           <div class="slider-row" id="cpGapRow" style="display:none;">
-            <span>Gap</span>
+            <span>Vertical Gap</span>
             <input type="range" id="cpGapSlider" min="4" max="35" value="10" oninput="onCpGapSlide()" />
             <span id="cpGapVal" class="val-tag">10mm</span>
           </div>
         </div>
 
         <div class="action-bar">
-          <button class="btn-main btn-success span-2" onclick="printCardPrintA4()">🖨️ Print A4</button>
-          <button class="btn-main btn-danger" onclick="downloadCardPrintPDF()">📄 PDF</button>
-          <button class="btn-main btn-primary" onclick="downloadCardPrintJPG()">🖼️ JPG</button>
-          <button class="btn-main btn-purple span-2" onclick="addCardPrintToMultiPage()">➕ Multi-Page</button>
+          <button class="btn-main btn-success span-2" onclick="printCardPrintA4()">🖨️ Print A4 (300 DPI)</button>
+          <button class="btn-main btn-danger" onclick="downloadCardPrintPDF()">📄 Save PDF</button>
+          <button class="btn-main btn-primary" onclick="downloadCardPrintJPG()">🖼️ Save JPG</button>
+          <button class="btn-main btn-purple span-2" onclick="addCardPrintToMultiPage()">➕ Add Sheet to Multi-Page</button>
         </div>
       </aside>
 
       <div class="panel studio-panel">
         <div class="studio-toolbar">
           <div>
-            <strong>A4 Preview</strong>
-            <span class="studio-meta" id="cpPreviewMeta"></span>
+            <strong>A4 Sheet Preview</strong>
+            <span class="studio-meta" id="cpPreviewMeta">Drag card to slide on A4 • Drag corners or borders to resize</span>
           </div>
           <span class="studio-badge" id="cpLiveDimBadge">17.12 × 5.40 cm</span>
         </div>
@@ -347,8 +373,12 @@
 
         <div class="cp-bottom-controls">
           <div class="cp-mode-btns">
-            <button class="cp-toggle-btn active" id="cpBtnBox" onclick="toggleCpInteractMode('box')">📐 Box</button>
-            <button class="cp-toggle-btn" id="cpBtnInside" onclick="toggleCpInteractMode('inside')">🖼️ Inside</button>
+            <button class="cp-toggle-btn active" id="cpBtnBox" onclick="toggleCpInteractMode('box')">
+              📐 Move &amp; Corner/Border Control
+            </button>
+            <button class="cp-toggle-btn" id="cpBtnInside" onclick="toggleCpInteractMode('inside')">
+              🖼️ Set Card Inside Box
+            </button>
           </div>
 
           <div class="cp-inside-bar" id="cpInsideZoomBar" style="display:none;">
@@ -356,36 +386,49 @@
             <input type="range" id="cpInsideZoomSlider" min="0.7" max="2.5" step="0.01" value="1" oninput="onCpInsideZoomSlide()" />
             <button class="pp-mini-btn" onclick="cpZoomInsideBy(0.05)">+</button>
             <span class="pp-zoom-val" id="cpInsideZoomVal">100%</span>
-            <button class="mini-btn" style="flex:0; padding:5px 10px;" onclick="resetCpInsideFit()">↺</button>
+            <button class="mini-btn" style="flex:0; padding:5px 10px;" onclick="resetCpInsideFit()">↺ Reset</button>
           </div>
 
           <div class="cp-inside-bar" id="cpBoxOptionBar" style="display:flex; justify-content:space-between;">
             <label class="inline-check" style="margin:0;">
-              <input type="checkbox" id="cpLockAspectCheck" /> Lock Ratio
+              <input type="checkbox" id="cpLockAspectCheck" /> Lock Card Ratio on corners
             </label>
-            <button class="mini-btn" style="flex:0; padding:5px 10px;" onclick="toggleCpInteractMode('none')">Hide</button>
+            <button class="mini-btn" style="flex:0; padding:5px 10px;" onclick="toggleCpInteractMode('none')">👁️ Hide Handles</button>
           </div>
         </div>
       </div>
     </div>
   </section>
 
-  <!-- TAB 3: PASSPORT PHOTO STUDIO (Fast, No BG Remove) -->
+  <!-- TAB 3: PASSPORT PHOTO STUDIO -->
   <section id="passportTab" class="tab-view">
+    <div class="info-strip">
+      <div class="info-strip-title">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+        Passport Photo Studio
+      </div>
+      <div class="info-badges">
+        <span class="info-chip">1.2" × 1.5" (360×450 px)</span>
+        <span class="info-chip">Person (1–5) • 2 Person (3+3) • Multiperson (2+2+2)</span>
+        <span class="info-chip">300 DPI Print Sheet</span>
+      </div>
+    </div>
+
     <div class="pp-main-grid">
       <aside class="panel">
         <div class="section-header">
           <span class="step-title"><span class="step-num">01</span> Mode &amp; Upload</span>
-          <button class="mini-btn danger" id="ppClearSlotBtn" style="flex:0; padding:4px 10px; display:none;">✕</button>
+          <button class="mini-btn danger" id="ppClearAllBtn" style="flex:0; padding:4px 10px;">Clear All</button>
         </div>
 
+        <div class="control-label">Photo Mode</div>
         <div class="pill-group three mb-10" id="ppModeGroup">
-          <button class="pill-btn active" data-ppmode="1">6 / Row</button>
-          <button class="pill-btn" data-ppmode="2">3 + 3</button>
-          <button class="pill-btn" data-ppmode="3">2 + 2 + 2</button>
+          <button class="pill-btn active" data-ppmode="1">Person</button>
+          <button class="pill-btn" data-ppmode="2">2 Person</button>
+          <button class="pill-btn" data-ppmode="3">Multiperson</button>
         </div>
 
-        <div class="control-label">Person</div>
+        <div class="control-label">Select Person</div>
         <div class="pill-group mb-10" style="grid-template-columns: repeat(5, 1fr);" id="ppPersonTabs">
           <button class="pill-btn active" id="ppPersonTab0">1</button>
           <button class="pill-btn" id="ppPersonTab1">2</button>
@@ -395,11 +438,11 @@
         </div>
 
         <label class="btn-main btn-primary full-width" style="cursor:pointer;">
-          <span id="ppUploadLabelText">Upload Photo (1)</span>
+          <span id="ppUploadLabelText">Upload Portrait Photo (1)</span>
           <input type="file" id="ppUpload" accept="image/*" hidden />
         </label>
 
-        <div class="control-label mt-14">Rows</div>
+        <div class="control-label mt-14">Rows on A4</div>
         <div class="pill-group" style="grid-template-columns: repeat(6, 1fr);" id="ppRowTemplates">
           <button class="pill-btn active" data-rows="1">1</button>
           <button class="pill-btn" data-rows="2">2</button>
@@ -409,26 +452,24 @@
           <button class="pill-btn" data-rows="6">6</button>
         </div>
 
-        <div class="control-label mt-14">Border</div>
+        <div class="control-label mt-14">Border &amp; Tone Preset</div>
         <div class="pp-tpl-grid" id="ppBorderTemplates">
-          <button class="pill-btn active" data-border="black3">3px</button>
-          <button class="pill-btn" data-border="black1">1px</button>
-          <button class="pill-btn" data-border="double">Double</button>
-          <button class="pill-btn" data-border="none">None</button>
+          <button class="pill-btn active" data-border="black3">Classic (3px)</button>
+          <button class="pill-btn" data-border="black1">Slim (1px)</button>
+          <button class="pill-btn" data-border="double">Double Frame</button>
+          <button class="pill-btn" data-border="none">No Border</button>
         </div>
-
-        <div class="control-label mt-14">Tone</div>
-        <div class="pp-tpl-grid" id="ppFilterTemplates">
-          <button class="pill-btn active" data-filter="none">Original</button>
-          <button class="pill-btn" data-filter="brightness(1.06) contrast(1.05)">Bright</button>
-          <button class="pill-btn" data-filter="saturate(1.12) sepia(0.08) brightness(1.03)">Warm</button>
-          <button class="pill-btn" data-filter="grayscale(1) contrast(1.1)">B&amp;W</button>
+        <div class="pp-tpl-grid mt-8" id="ppFilterTemplates">
+          <button class="pill-btn active" data-filter="none">Original Tone</button>
+          <button class="pill-btn" data-filter="brightness(1.06) contrast(1.05)">Studio Bright</button>
+          <button class="pill-btn" data-filter="saturate(1.12) sepia(0.08) brightness(1.03)">Warm Glow</button>
+          <button class="pill-btn" data-filter="grayscale(1) contrast(1.1)">B&amp;W Classic</button>
         </div>
       </aside>
 
       <div class="panel pp-crop-card">
         <div class="section-header">
-          <span class="step-title"><span class="step-num">02</span> Frame</span>
+          <span class="step-title"><span class="step-num">02</span> Framing &amp; Alignment</span>
           <span class="studio-meta">1.2" × 1.5"</span>
         </div>
 
@@ -443,7 +484,8 @@
 
           <div class="pp-overlay-msg" id="ppEmptyMsg">
             <span class="drop-icon">🖼️</span>
-            <strong>Photo 1</strong>
+            <strong>Upload or Drop Photo (1)</strong>
+            <span>Supports Ctrl+V Paste</span>
           </div>
         </div>
 
@@ -455,15 +497,22 @@
         </div>
 
         <div class="pp-quick-actions">
-          <button class="pp-chip-btn" id="ppResetBtn">🔄 Reset</button>
-          <button class="pp-chip-btn" id="ppGuideBtn">👁️ Guide</button>
+          <button class="pp-chip-btn" id="ppResetBtn">🔄 Reset Center</button>
+          <button class="pp-chip-btn" id="ppGuideBtn">👁️ Face Guide</button>
+        </div>
+
+        <div class="pp-controls-tip">
+          <strong>Controls:</strong> Drag to pan &bull; Mouse wheel or pinch to zoom.
         </div>
       </div>
 
       <div class="panel studio-panel">
         <div class="studio-toolbar">
-          <strong>A4 Sheet</strong>
-          <span class="studio-badge">300 DPI</span>
+          <div>
+            <strong>A4 Print Sheet</strong>
+            <span class="studio-meta">300 DPI Export</span>
+          </div>
+          <span class="studio-badge">Ready</span>
         </div>
 
         <div class="pp-a4-wrap">
@@ -471,9 +520,9 @@
         </div>
 
         <div class="pp-action-stack">
-          <button class="btn-main btn-success" id="ppDownloadBtn">⬇ JPG (300 DPI)</button>
-          <button class="btn-main btn-primary" id="ppPrintBtn">🖨️ Print A4</button>
-          <button class="btn-main btn-purple" id="ppAddMultiBtn">➕ Multi-Page</button>
+          <button class="btn-main btn-success" id="ppDownloadBtn">⬇ Download A4 JPG (300 DPI)</button>
+          <button class="btn-main btn-primary" id="ppPrintBtn">🖨️ Direct Print A4</button>
+          <button class="btn-main btn-purple" id="ppAddMultiBtn">➕ Add to Multi-Page</button>
         </div>
       </div>
     </div>
@@ -483,12 +532,15 @@
   <section id="multiTab" class="tab-view">
     <div class="panel">
       <div class="multi-topbar">
-        <h2 class="panel-heading">Multi-Page A4</h2>
+        <div>
+          <h2 class="panel-heading">Multi-Page A4 Document Builder</h2>
+          <p class="panel-sub">Combine up to 50 scanned documents, Aadhaar sheets, or passport sheets into one PDF.</p>
+        </div>
         <div class="multi-actions">
-          <button class="btn-inline btn-purple" onclick="addAadhaarToMultiPage()">➕ Aadhaar</button>
-          <button class="btn-inline btn-success" onclick="printMultiPages()">🖨️ Print</button>
-          <button class="btn-inline btn-danger" onclick="downloadMultiPDF()">📄 PDF</button>
-          <button class="btn-inline btn-primary" onclick="downloadMultiJPGs()">🖼️ JPGs</button>
+          <button class="btn-inline btn-purple" onclick="addAadhaarToMultiPage()">➕ Aadhaar Page</button>
+          <button class="btn-inline btn-success" onclick="printMultiPages()">🖨️ Print All</button>
+          <button class="btn-inline btn-danger" onclick="downloadMultiPDF()">📄 Export PDF</button>
+          <button class="btn-inline btn-primary" onclick="downloadMultiJPGs()">🖼️ Export JPGs</button>
           <button class="btn-inline btn-ghost-danger" onclick="clearAllDocs()">Clear</button>
         </div>
       </div>
@@ -496,14 +548,16 @@
       <input type="file" id="multiFileInput" accept="image/*" multiple hidden />
       <div class="drop-zone" id="multiDropZone">
         <div class="drop-icon">📚</div>
-        <div class="drop-title">Drop / Paste / Select (Max 50)</div>
+        <div class="drop-title">Select, Drag &amp; Drop Multiple Documents</div>
+        <div class="drop-sub">Supports up to 50 pages • Ctrl+V Paste supported</div>
       </div>
 
       <div class="multi-controls">
         <label class="inline-check">
-          <input type="checkbox" id="multiAutoCropCheck" checked /> Auto-Crop
+          <input type="checkbox" id="multiAutoCropCheck" checked /> Auto-Crop Edges
         </label>
         <span class="divider">|</span>
+        <span class="control-inline-label">Filter:</span>
         <div class="pill-group four inline-pills">
           <button class="pill-btn active" data-mfilter="magic" onclick="setMultiFilter('magic', this)">CamScanner</button>
           <button class="pill-btn" data-mfilter="bw" onclick="setMultiFilter('bw', this)">B&amp;W</button>
@@ -511,15 +565,16 @@
           <button class="pill-btn" data-mfilter="original" onclick="setMultiFilter('original', this)">Original</button>
         </div>
         <span class="divider">|</span>
+        <span class="control-inline-label">Margin:</span>
         <select id="multiMarginSelect" class="select-compact">
-          <option value="8">8mm</option>
-          <option value="0">0mm</option>
-          <option value="14">14mm</option>
+          <option value="8">Standard (8mm)</option>
+          <option value="0">Full Bleed (0mm)</option>
+          <option value="14">Wide (14mm)</option>
         </select>
       </div>
 
       <div class="pages-grid" id="pagesGrid">
-        <div class="empty-state">No pages</div>
+        <div class="empty-state">No pages added yet. Upload documents or add sheets from Aadhaar / Card Print / Passport tabs.</div>
       </div>
     </div>
   </section>
@@ -529,29 +584,30 @@
     <div class="workspace">
       <aside class="panel">
         <div class="section-header">
-          <span class="step-title"><span class="step-num">01</span> Upload</span>
+          <span class="step-title"><span class="step-num">01</span> Upload PDF or Image</span>
           <button class="mini-btn danger" id="resizeClearBtn" style="flex:0; padding:4px 10px; display:none;" onclick="clearResizeFile()">Clear</button>
         </div>
 
         <input type="file" id="resizeFileInput" accept=".pdf,application/pdf,image/*" hidden />
         <div class="drop-zone" id="resizeDropZone">
           <div class="drop-icon">📐</div>
-          <div class="drop-title">PDF / JPG / PNG</div>
+          <div class="drop-title">Select, Drop or Paste File</div>
+          <div class="drop-sub">Supports PDF, JPG, PNG, WebP</div>
         </div>
 
         <div class="file-meta-card" id="resizeFileMeta">
           <div class="file-meta-info">
             <div class="file-meta-name" id="resizeMetaName">file.jpg</div>
-            <div class="file-meta-sub" id="resizeMetaSub">0 KB</div>
+            <div class="file-meta-sub" id="resizeMetaSub">JPG • 0 KB</div>
           </div>
           <span class="status-pill" id="resizeTypeBadge" style="margin-top:0;">JPG</span>
         </div>
 
         <div class="control-group">
-          <span class="step-title"><span class="step-num">02</span> Size</span>
+          <span class="step-title"><span class="step-num">02</span> Compression Mode</span>
           <div class="pill-group mt-8">
-            <button class="pill-btn active" id="resizeModeTargetBtn" onclick="setResizeMode('target')">Target</button>
-            <button class="pill-btn" id="resizeModeCustomBtn" onclick="setResizeMode('custom')">Custom</button>
+            <button class="pill-btn active" id="resizeModeTargetBtn" onclick="setResizeMode('target')">🎯 Target Size (KB/MB)</button>
+            <button class="pill-btn" id="resizeModeCustomBtn" onclick="setResizeMode('custom')">⚙️ Custom Quality</button>
           </div>
 
           <div id="targetSizePanel" class="mt-10">
@@ -564,7 +620,7 @@
               <button class="pill-btn" onclick="setTargetPreset(1, 'MB', this)">1 MB</button>
             </div>
             <div class="input-row">
-              <input type="number" id="targetSizeVal" class="text-input" value="200" min="10" step="10" oninput="clearPresetHighlight()" />
+              <input type="number" id="targetSizeVal" class="text-input" value="200" min="10" step="10" placeholder="Enter size" oninput="clearPresetHighlight()" />
               <select id="targetSizeUnit" class="select-input" style="width:92px;" onchange="clearPresetHighlight()">
                 <option value="KB" selected>KB</option>
                 <option value="MB">MB</option>
@@ -576,22 +632,22 @@
             <div id="imgDimControls">
               <div class="input-row">
                 <div style="flex:1;">
-                  <span class="mini-label">Width</span>
-                  <input type="number" id="resizeWidthInput" class="text-input" min="20" oninput="onDimChange('w')" />
+                  <span class="mini-label">Width (px)</span>
+                  <input type="number" id="resizeWidthInput" class="text-input" min="20" placeholder="Width" oninput="onDimChange('w')" />
                 </div>
                 <div style="flex:1;">
-                  <span class="mini-label">Height</span>
-                  <input type="number" id="resizeHeightInput" class="text-input" min="20" oninput="onDimChange('h')" />
+                  <span class="mini-label">Height (px)</span>
+                  <input type="number" id="resizeHeightInput" class="text-input" min="20" placeholder="Height" oninput="onDimChange('h')" />
                 </div>
               </div>
               <label class="checkbox-row">
-                <input type="checkbox" id="lockAspectCheck" checked /> Lock Ratio
+                <input type="checkbox" id="lockAspectCheck" checked /> Lock Aspect Ratio
               </label>
             </div>
 
             <div id="pdfScaleControls" style="display:none;">
               <div class="slider-row">
-                <span>Scale</span>
+                <span>PDF Scale</span>
                 <input type="range" id="pdfScaleSlider" min="40" max="150" value="100" oninput="document.getElementById('pdfScaleVal').innerText = this.value + '%'" />
                 <span id="pdfScaleVal" class="val-tag">100%</span>
               </div>
@@ -606,41 +662,43 @@
         </div>
 
         <div class="control-group">
-          <span class="step-title"><span class="step-num">03</span> Format</span>
+          <span class="step-title"><span class="step-num">03</span> Output Format</span>
           <select id="resizeOutputFormat" class="select-input mt-8" onchange="onOutputFormatChange()">
-            <option value="jpg">JPG (.jpg)</option>
-            <option value="pdf">PDF (.pdf)</option>
-            <option value="png">PNG (.png)</option>
+            <option value="jpg">JPG Image (.jpg)</option>
+            <option value="pdf">PDF Document (.pdf)</option>
+            <option value="png">PNG Image (.png)</option>
           </select>
         </div>
 
         <div class="control-group">
-          <span class="step-title"><span class="step-num">04</span> Filename</span>
+          <span class="step-title"><span class="step-num">04</span> Output Filename</span>
           <div class="filename-wrap mt-8">
-            <input type="text" id="resizeFileNameInput" placeholder="File name..." />
+            <input type="text" id="resizeFileNameInput" placeholder="Enter file name..." />
             <span class="ext-badge" id="resizeFileExtBadge">.jpg</span>
           </div>
         </div>
 
         <div class="action-bar">
-          <button class="btn-main btn-primary span-2" id="resizeApplyBtn" onclick="processResizeFile()" disabled>⚡ Resize</button>
-          <button class="btn-main btn-success span-2" id="resizeDownloadBtn" onclick="downloadResizedFile()" disabled>⬇️ Download</button>
+          <button class="btn-main btn-primary span-2" id="resizeApplyBtn" onclick="processResizeFile()" disabled>⚡ Resize &amp; Preview</button>
+          <button class="btn-main btn-success span-2" id="resizeDownloadBtn" onclick="downloadResizedFile()" disabled>⬇️ Download Resized File</button>
         </div>
       </aside>
 
       <div class="panel studio-panel">
         <div class="studio-toolbar">
-          <strong>Preview</strong>
-          <span class="studio-meta" id="resizePreviewInfo"></span>
+          <div>
+            <strong>Compression Preview</strong>
+            <span class="studio-meta" id="resizePreviewInfo">Upload a PDF or JPG to begin</span>
+          </div>
         </div>
 
         <div class="size-stats-grid">
           <div class="stat-box">
-            <div class="stat-label">Original</div>
+            <div class="stat-label">Original Size</div>
             <div class="stat-value" id="statOrigSize">—</div>
           </div>
           <div class="stat-box">
-            <div class="stat-label">New</div>
+            <div class="stat-label">New Size</div>
             <div class="stat-value green" id="statNewSize">—</div>
           </div>
           <div class="stat-box">
@@ -650,12 +708,14 @@
         </div>
 
         <div class="resize-preview-stage">
-          <div class="resize-empty" id="resizeEmptyState">No file</div>
+          <div class="resize-empty" id="resizeEmptyState">
+            Upload a PDF or Image to preview compression output
+          </div>
           <canvas id="resizePreviewCanvas"></canvas>
           <div class="pdf-nav-bar" id="resizePdfNav">
-            <button class="pdf-nav-btn" onclick="changeResizePdfPage(-1)">◀</button>
-            <span id="resizePdfPageLabel">1 / 1</span>
-            <button class="pdf-nav-btn" onclick="changeResizePdfPage(1)">▶</button>
+            <button class="pdf-nav-btn" onclick="changeResizePdfPage(-1)">◀ Prev</button>
+            <span id="resizePdfPageLabel">Page 1 / 1</span>
+            <button class="pdf-nav-btn" onclick="changeResizePdfPage(1)">Next ▶</button>
           </div>
         </div>
       </div>
@@ -667,16 +727,16 @@
     <div class="age-grid-wrap">
       <div class="panel">
         <div class="section-header">
-          <span class="step-title"><span class="step-num">01</span> Age Calculator</span>
-          <button class="mini-btn" style="flex:0; padding:5px 10px;" onclick="resetAgeToday()">Today</button>
+          <span class="step-title"><span class="step-num">01</span> Date of Birth (Manual Type ya Calendar)</span>
+          <button class="mini-btn" style="flex:0; padding:5px 10px;" onclick="resetAgeToday()">Set Today</button>
         </div>
 
         <div class="age-input-grid">
           <div>
-            <label class="control-label" for="ageDobText">DOB (DD/MM/YYYY)</label>
+            <label class="control-label" for="ageDobText">Date of Birth (DD/MM/YYYY)</label>
             <div class="dual-date-wrap">
-              <input type="text" id="ageDobText" class="dual-date-text" inputmode="numeric" maxlength="10" placeholder="DD/MM/YYYY" oninput="onManualDateInput('dob')" />
-              <button type="button" class="dual-date-btn" onclick="openNativePicker('ageDobPicker')">
+              <input type="text" id="ageDobText" class="dual-date-text" inputmode="numeric" maxlength="10" placeholder="DD/MM/YYYY (e.g. 15/08/2000)" oninput="onManualDateInput('dob')" />
+              <button type="button" class="dual-date-btn" onclick="openNativePicker('ageDobPicker')" title="Choose from Calendar">
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
               </button>
               <input type="date" id="ageDobPicker" class="dual-date-hidden" onchange="onPickerDateChange('dob')" />
@@ -684,10 +744,10 @@
           </div>
 
           <div>
-            <label class="control-label" for="ageTargetText">Target Date</label>
+            <label class="control-label" for="ageTargetText">Age at Date (DD/MM/YYYY)</label>
             <div class="dual-date-wrap">
               <input type="text" id="ageTargetText" class="dual-date-text" inputmode="numeric" maxlength="10" placeholder="DD/MM/YYYY" oninput="onManualDateInput('target')" />
-              <button type="button" class="dual-date-btn" onclick="openNativePicker('ageTargetPicker')">
+              <button type="button" class="dual-date-btn" onclick="openNativePicker('ageTargetPicker')" title="Choose from Calendar">
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
               </button>
               <input type="date" id="ageTargetPicker" class="dual-date-hidden" onchange="onPickerDateChange('target')" />
@@ -698,11 +758,11 @@
         <div class="age-hero-card mt-14">
           <div class="age-hero-top">
             <span class="age-hero-label">Exact Age</span>
-            <span class="age-cat-badge" id="ageCategoryBadge">—</span>
+            <span class="age-cat-badge" id="ageCategoryBadge">Enter DOB</span>
           </div>
           <div class="age-hero-value" id="ageHeroValue">— Years, — Months, — Days</div>
           <div class="age-hero-actions">
-            <span id="ageSummaryText" class="studio-meta"></span>
+            <span id="ageSummaryText" class="studio-meta">Type DD/MM/YYYY or choose from calendar</span>
             <button class="mini-btn" style="flex:0; padding:6px 12px;" onclick="copyAgeSummary()">📋 Copy</button>
           </div>
         </div>
@@ -713,42 +773,42 @@
           <div class="age-card-icon">🎂</div>
           <div class="age-card-label">Next Birthday</div>
           <div class="age-card-val" id="ageNextBday">—</div>
-          <div class="age-card-sub" id="ageNextBdaySub"></div>
+          <div class="age-card-sub" id="ageNextBdaySub">Waiting for DOB</div>
         </div>
 
         <div class="age-card">
           <div class="age-card-icon">📅</div>
-          <div class="age-card-label">Born Day</div>
+          <div class="age-card-label">Born On Day</div>
           <div class="age-card-val" id="ageBornDay">—</div>
-          <div class="age-card-sub"></div>
+          <div class="age-card-sub">Day of the week</div>
         </div>
 
         <div class="age-card">
           <div class="age-card-icon">🗓️</div>
-          <div class="age-card-label">Months</div>
+          <div class="age-card-label">Total Months</div>
           <div class="age-card-val" id="ageTotalMonths">—</div>
-          <div class="age-card-sub"></div>
+          <div class="age-card-sub">Completed months</div>
         </div>
 
         <div class="age-card">
           <div class="age-card-icon">⏱️</div>
-          <div class="age-card-label">Weeks</div>
+          <div class="age-card-label">Total Weeks</div>
           <div class="age-card-val" id="ageTotalWeeks">—</div>
-          <div class="age-card-sub"></div>
+          <div class="age-card-sub">Full weeks lived</div>
         </div>
 
         <div class="age-card">
           <div class="age-card-icon">☀️</div>
-          <div class="age-card-label">Days</div>
+          <div class="age-card-label">Total Days</div>
           <div class="age-card-val" id="ageTotalDays">—</div>
-          <div class="age-card-sub"></div>
+          <div class="age-card-sub">Exact days count</div>
         </div>
 
         <div class="age-card">
           <div class="age-card-icon">⚡</div>
-          <div class="age-card-label">Hours</div>
+          <div class="age-card-label">Total Hours</div>
           <div class="age-card-val" id="ageTotalHours">—</div>
-          <div class="age-card-sub"></div>
+          <div class="age-card-sub">Approx. hours</div>
         </div>
       </div>
     </div>
@@ -759,29 +819,32 @@
 <div class="modal-backdrop" id="cpPwdModal">
   <div class="pwd-modal-card">
     <div class="modal-header">
-      <h3>🔒 PDF Password</h3>
+      <h3>🔒 Password Protected PDF</h3>
       <button class="btn-close" onclick="cancelPdfPassword()">✕</button>
     </div>
     <div class="pwd-modal-body">
-      <p class="pwd-hint">e-Aadhaar: <code>NAME4 + YEAR</code> (e.g. <code>AYUS2002</code>)</p>
+      <p class="pwd-hint">
+        Ye PDF password se locked hai. Kripya password daalein.<br/>
+        <span>(e-Aadhaar tip: Naam ke pehle <strong>4 LETTERS CAPS</strong> + <strong>Birth Year</strong>, jaise <code>AYUS2002</code>)</span>
+      </p>
       <div class="filename-wrap mt-10">
-        <input type="password" id="cpPwdInput" placeholder="Password..." onkeydown="if(event.key==='Enter') submitPdfPassword()" />
+        <input type="password" id="cpPwdInput" placeholder="Enter PDF password..." onkeydown="if(event.key==='Enter') submitPdfPassword()" />
         <button type="button" class="ext-badge" id="cpPwdToggleBtn" onclick="togglePdfPwdVisibility()" style="cursor:pointer; border:none;">👁️</button>
       </div>
       <div id="cpPwdError" class="pwd-error"></div>
       <div class="action-bar mt-14">
         <button class="btn-main btn-dark" onclick="cancelPdfPassword()">Cancel</button>
-        <button class="btn-main btn-primary" onclick="submitPdfPassword()">Unlock</button>
+        <button class="btn-main btn-primary" onclick="submitPdfPassword()">🔓 Unlock PDF</button>
       </div>
     </div>
   </div>
 </div>
 
-<!-- Crop Modal -->
+<!-- Shared Zoomable Crop Modal with Magnifier -->
 <div class="modal-backdrop" id="cropModal">
   <div class="modal-card">
     <div class="modal-header">
-      <h3 id="cropModalTitle">Crop</h3>
+      <h3 id="cropModalTitle">Adjust Crop</h3>
       <div class="header-actions">
         <span class="crop-zoom-pill" id="cropZoomLabel">100%</span>
         <button class="btn-done" onclick="applyCrop()">✓ Apply</button>
@@ -795,14 +858,14 @@
       <div class="tool-btns">
         <button class="btn-sec" onclick="cropZoomBy(0.8)">🔍 −</button>
         <button class="btn-sec" onclick="cropZoomBy(1.25)">🔍 +</button>
-        <button class="btn-sec" onclick="zoomToCropBox()">🎯 Fit</button>
-        <button class="btn-sec" onclick="zoomToFullImage()">🖼️ Full</button>
+        <button class="btn-sec" onclick="zoomToCropBox()">🎯 Fit Crop</button>
+        <button class="btn-sec" onclick="zoomToFullImage()">🖼️ Full Page</button>
         <button class="btn-sec" onclick="runAutoDetect()">Auto</button>
         <button class="btn-sec" onclick="rotateCropImage(-90)">↺</button>
         <button class="btn-sec" onclick="rotateCropImage(90)">↻</button>
-        <button class="btn-sec" onclick="resetFullCorners()">Reset</button>
+        <button class="btn-sec" onclick="resetFullCorners()">Full Frame</button>
       </div>
-      <button class="btn-done" onclick="applyCrop()">✓ Apply</button>
+      <button class="btn-done" onclick="applyCrop()">✓ Apply Crop</button>
     </div>
   </div>
 </div>
