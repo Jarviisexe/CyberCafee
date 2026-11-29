@@ -11,7 +11,7 @@
           <div class="ai-logo-dot">✨</div>
           <div>
             <strong>DocStudio AI</strong>
-            <span>Full Gemini • Free Photo Studio</span>
+            <span>Full Gemini • Live Photo Studio</span>
           </div>
         </div>
         <div class="ai-head-actions">
@@ -24,7 +24,7 @@
       <div class="ai-messages" id="aiMessages">
         <div class="ai-msg bot">Namaste! Main <b>DocStudio AI</b> hoon ✨
 Yahan aap kuch bhi puch sakte ho ya koi bhi photo upload karke seedha bol sakte ho:
-• "Iska background remove karo" / "Blue background lagao"
+• "Iska background remove karo" / "White/Blue background lagao"
 • "Is photo ko sharpen / bright / B&W / rotate / PDF banao"
 • "Isko 100KB mein compress karo" ya "Passport mein daalo"</div>
       </div>
@@ -32,7 +32,7 @@ Yahan aap kuch bhi puch sakte ho ya koi bhi photo upload karke seedha bol sakte 
       <div class="ai-quick-prompts">
         <button class="ai-quick-btn" data-prompt="Is photo ka background remove karo">🪄 Remove BG</button>
         <button class="ai-quick-btn" data-prompt="Is photo mein pure white background lagao">⬜ White BG</button>
-        <button class="ai-quick-btn" data-prompt="Is photo ko passport size crop aur sharpen karo">📸 Passport Fix</button>
+        <button class="ai-quick-btn" data-prompt="Is photo ko passport mein daal do">📸 Send Passport</button>
         <button class="ai-quick-btn" data-prompt="Is photo ko 100KB mein compress karo">📐 100KB</button>
       </div>
 
@@ -162,7 +162,8 @@ Yahan aap kuch bhi puch sakte ho ya koi bhi photo upload karke seedha bol sakte 
   });
   sendBtn.addEventListener("click", sendMessage);
 
-  function compressImageForChat(file, maxDim = 1024) {
+  // Create a fresh in-memory JPEG File (fixes Android Chrome File drop issue)
+  function packImageInMemory(file, maxDim = 1200) {
     return new Promise((resolve, reject) => {
       const url = URL.createObjectURL(file);
       const img = new Image();
@@ -177,13 +178,16 @@ Yahan aap kuch bhi puch sakte ho ya koi bhi photo upload karke seedha bol sakte 
         const c = document.createElement("canvas");
         c.width = w; c.height = h;
         c.getContext("2d").drawImage(img, 0, 0, w, h);
-        const dataUrl = c.toDataURL("image/jpeg", 0.90);
-        resolve({
-          file,
-          dataUrl,
-          mimeType: "image/jpeg",
-          base64: dataUrl.split(",")[1]
-        });
+        const dataUrl = c.toDataURL("image/jpeg", 0.92);
+        c.toBlob((blob) => {
+          const safeFile = new File([blob], file.name || "photo.jpg", { type: "image/jpeg" });
+          resolve({
+            file: safeFile,
+            dataUrl,
+            mimeType: "image/jpeg",
+            base64: dataUrl.split(",")[1]
+          });
+        }, "image/jpeg", 0.92);
       };
       img.onerror = reject;
       img.src = url;
@@ -192,11 +196,11 @@ Yahan aap kuch bhi puch sakte ho ya koi bhi photo upload karke seedha bol sakte 
 
   async function attachFile(file) {
     if (!file || !file.type.startsWith("image/")) return;
-    const packed = await compressImageForChat(file);
+    const packed = await packImageInMemory(file, 1200);
     pendingImage = packed;
-    lastImageFile = file;
+    lastImageFile = packed.file;
     attachThumb.src = packed.dataUrl;
-    attachName.textContent = file.name || "pasted-image.jpg";
+    attachName.textContent = packed.file.name || "photo.jpg";
     attachPreview.classList.add("show");
   }
 
@@ -204,6 +208,41 @@ Yahan aap kuch bhi puch sakte ho ya koi bhi photo upload karke seedha bol sakte 
     pendingImage = null;
     attachPreview.classList.remove("show");
     attachThumb.src = "";
+  }
+
+  function createProgressBubble(label, indeterminate = true) {
+    const div = document.createElement("div");
+    div.className = "ai-msg bot";
+    div.innerHTML = `
+      <div class="ai-proc-card">
+        <div class="ai-proc-top">
+          <div class="ai-proc-spin"></div>
+          <span class="ai-proc-label"></span>
+        </div>
+        <div class="ai-proc-track">
+          <div class="ai-proc-fill ${indeterminate ? "indeterminate" : ""}"></div>
+        </div>
+      </div>
+    `;
+    const labelEl = div.querySelector(".ai-proc-label");
+    const fillEl = div.querySelector(".ai-proc-fill");
+    labelEl.textContent = label;
+    messagesEl.appendChild(div);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+
+    return {
+      update(text, pct = null) {
+        labelEl.textContent = text;
+        if (pct !== null) {
+          fillEl.classList.remove("indeterminate");
+          fillEl.style.width = `${Math.max(4, Math.min(100, pct))}%`;
+        }
+        messagesEl.scrollTop = messagesEl.scrollHeight;
+      },
+      remove() {
+        div.remove();
+      }
+    };
   }
 
   function pushFileToInput(inputId, file) {
@@ -225,15 +264,19 @@ Yahan aap kuch bhi puch sakte ho ya koi bhi photo upload karke seedha bol sakte 
       window.switchTab("passportTab");
       if (window.handlePassportPaste) window.handlePassportPaste(file);
       else pushFileToInput("ppUpload", file);
+      appendBotMessage("✅ Photo Passport Studio mein load kar di gayi hai! (Left side check karein)");
     } else if (tool === "aadhaar") {
       window.switchTab("aadhaarTab");
       pushFileToInput("aadhaarFileInput", file);
+      appendBotMessage("✅ Photo Aadhaar (A4) mein bhej di gayi hai!");
     } else if (tool === "cardprint") {
       window.switchTab("cardPrintTab");
       pushFileToInput("cpFileInput", file);
+      appendBotMessage("✅ Photo Card Print mein bhej di gayi hai!");
     } else if (tool === "multi") {
       window.switchTab("multiTab");
       pushFileToInput("multiFileInput", file);
+      appendBotMessage("✅ Photo Multi-Page mein add kar di gayi hai!");
     } else if (tool === "resize") {
       window.switchTab("resizeTab");
       if (opts.size) {
@@ -243,18 +286,19 @@ Yahan aap kuch bhi puch sakte ho ya koi bhi photo upload karke seedha bol sakte 
         if (unitEl) unitEl.value = opts.unit || "KB";
       }
       pushFileToInput("resizeFileInput", file);
+      appendBotMessage("✅ Photo Resize tool mein bhej di gayi hai!");
     }
     if (drawer.classList.contains("fullscreen")) toggleFullscreen();
   }
 
-  // Lazy-loaded Free AI Background Removal (0 load impact until requested)
   async function runChatRemoveBg(bgColor = "transparent") {
     if (!lastImageFile) {
       appendBotMessage("Pehle chat mein photo upload karein jiska background remove karna hai.", null, null, true);
       return;
     }
 
-    const statusMsg = appendBotMessage("🪄 Background remove ho raha hai (First time AI model load hone mein kuch seconds lag sakte hain)...");
+    const prog = createProgressBubble("🪄 AI Background Remover load ho raha hai...", false);
+    prog.update("🪄 AI Background Remover load ho raha hai...", 8);
 
     try {
       if (!removeBgFn) {
@@ -262,17 +306,22 @@ Yahan aap kuch bhi puch sakte ho ya koi bhi photo upload karke seedha bol sakte 
         removeBgFn = mod.removeBackground || mod.default;
       }
 
+      prog.update("🪄 Background remove ho raha hai... 15%", 15);
       const blob = await removeBgFn(lastImageFile, {
         model: "isnet_fp16",
         output: { format: "image/png", type: "foreground" },
         progress: (key, current, total) => {
           if (total > 0) {
-            const pct = Math.min(99, Math.max(5, Math.round((current / total) * 100)));
-            statusMsg.firstChild.textContent = `🪄 Background removing... ${pct}%`;
+            const pct = Math.min(98, Math.max(10, Math.round((current / total) * 100)));
+            const msg = key.includes("fetch")
+              ? `📥 AI Model Download (${pct}%) — One-time...`
+              : `🪄 Background removing... ${pct}%`;
+            prog.update(msg, pct);
           }
         }
       });
 
+      prog.update("✨ Final photo tayyar ho rahi hai...", 99);
       const fgUrl = URL.createObjectURL(blob);
       const img = new Image();
       img.onload = () => {
@@ -292,29 +341,28 @@ Yahan aap kuch bhi puch sakte ho ya koi bhi photo upload karke seedha bol sakte 
         const mime = isTransparent ? "image/png" : "image/jpeg";
         const ext = isTransparent ? "png" : "jpg";
         c.toBlob((outBlob) => {
-          statusMsg.remove();
+          prog.remove();
           const outFile = new File([outBlob], `bg-removed.${ext}`, { type: mime });
           lastImageFile = outFile;
           const previewUrl = URL.createObjectURL(outBlob);
-          const label = isTransparent ? "Transparent PNG ready!" : `Background changed (${bgColor}) ready!`;
+          const label = isTransparent
+            ? "✅ Background removed (Transparent PNG)! Neeche se Save ya Passport mein bhejein:"
+            : `✅ Background changed (${bgColor})! Neeche se Save ya Passport mein bhejein:`;
           appendBotMessage(label, previewUrl, outFile);
         }, mime, 0.95);
       };
       img.src = fgUrl;
     } catch (err) {
-      statusMsg.remove();
+      prog.remove();
       appendBotMessage("Background remove failed: " + (err.message || "Network error"), null, null, true);
     }
   }
 
-  // Calls Gemini Nano Banana (/api/image-edit) if billing enabled
   async function runGeminiAiImageEdit(prompt) {
-    const statusMsg = appendBotMessage("🎨 Gemini AI Image Engine par request bhej raha hoon...");
+    const prog = createProgressBubble("🎨 Gemini AI Photo bana raha hai...", true);
     try {
       let packed = null;
-      if (lastImageFile) {
-        packed = await compressImageForChat(lastImageFile, 1024);
-      }
+      if (lastImageFile) packed = await packImageInMemory(lastImageFile, 1024);
 
       const res = await fetch("/api/image-edit", {
         method: "POST",
@@ -326,12 +374,12 @@ Yahan aap kuch bhi puch sakte ho ya koi bhi photo upload karke seedha bol sakte 
       });
 
       const data = await res.json();
-      statusMsg.remove();
+      prog.remove();
 
       if (!data.ok || !data.image) {
         if (data.billingRequired) {
           appendBotMessage(
-            "⚠️ Google Gemini ke Free API Key par AI Image Generation / Complex Edit (kapde badalna, naya photo banana) band hai — iske liye Google AI Studio mein Billing ON karni hoti hai.\n\nLekin **Background Remove, BG Color Change, Crop, Sharpen, B&W, Bright, Rotate, Resize to KB, PDF** sab abhi 100% FREE chalenge!",
+            "⚠️ Google Gemini Free API Key par AI image generate/clothes-change band hai (Billing required).\n\nLekin **Background Remove, BG Color Change, Crop, Sharpen, B&W, Bright, Rotate, Resize to KB, PDF** sab abhi 100% FREE chalenge!",
             null,
             null,
             true
@@ -346,12 +394,11 @@ Yahan aap kuch bhi puch sakte ho ya koi bhi photo upload karke seedha bol sakte 
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
       const outBlob = new Blob([bytes], { type: data.image.mimeType || "image/png" });
-      const outFile = new File([outBlob], `gemini-edit.png`, { type: outBlob.type });
+      const outFile = new File([outBlob], "gemini-edit.png", { type: outBlob.type });
       lastImageFile = outFile;
-      const previewUrl = URL.createObjectURL(outBlob);
-      appendBotMessage(data.text || "✨ AI Edited Image ready!", previewUrl, outFile);
+      appendBotMessage(data.text || "✨ AI Photo ready!", URL.createObjectURL(outBlob), outFile);
     } catch (err) {
-      statusMsg.remove();
+      prog.remove();
       appendBotMessage("Image edit error: " + err.message, null, null, true);
     }
   }
@@ -362,6 +409,7 @@ Yahan aap kuch bhi puch sakte ho ya koi bhi photo upload karke seedha bol sakte 
       return;
     }
 
+    const prog = createProgressBubble(`🎨 Photo edit ho rahi hai (${effect})...`, true);
     const url = URL.createObjectURL(lastImageFile);
     const img = new Image();
     img.onload = async () => {
@@ -369,6 +417,7 @@ Yahan aap kuch bhi puch sakte ho ya koi bhi photo upload karke seedha bol sakte 
 
       if (effect === "to_pdf") {
         if (!window.jspdf?.jsPDF) {
+          prog.remove();
           appendBotMessage("PDF engine load ho raha hai, 2 second baad try karein.", null, null, true);
           return;
         }
@@ -385,6 +434,7 @@ Yahan aap kuch bhi puch sakte ho ya koi bhi photo upload karke seedha bol sakte 
         c.getContext("2d").drawImage(img, 0, 0);
         pdf.addImage(c.toDataURL("image/jpeg", 0.92), "JPEG", (pageW - w) / 2, (pageH - h) / 2, w, h);
         pdf.save(`photo-${Date.now()}.pdf`);
+        prog.remove();
         appendBotMessage("📄 PDF download ho gaya!");
         return;
       }
@@ -411,11 +461,12 @@ Yahan aap kuch bhi puch sakte ho ya koi bhi photo upload karke seedha bol sakte 
           if (hit) break;
           scale *= 0.72;
         }
+        prog.remove();
         if (bestBlob) {
           const outFile = new File([bestBlob], `compressed-${targetKb}kb.jpg`, { type: "image/jpeg" });
           lastImageFile = outFile;
           const kbSize = (bestBlob.size / 1024).toFixed(1);
-          appendBotMessage(`📐 Compressed to ${kbSize} KB!`, URL.createObjectURL(bestBlob), outFile);
+          appendBotMessage(`✅ Compressed to ${kbSize} KB!`, URL.createObjectURL(bestBlob), outFile);
         }
         return;
       }
@@ -436,7 +487,6 @@ Yahan aap kuch bhi puch sakte ho ya koi bhi photo upload karke seedha bol sakte 
         ctx.scale(effect === "fliph" ? -1 : 1, effect === "flipv" ? -1 : 1);
         ctx.drawImage(img, 0, 0);
       } else if (effect === "crop_passport") {
-        // Center-crop to 1.2 : 1.5 (4:5) at 720x900
         c.width = 720; c.height = 900;
         const scale = Math.max(720 / img.width, 900 / img.height);
         const dw = img.width * scale, dh = img.height * scale;
@@ -469,12 +519,41 @@ Yahan aap kuch bhi puch sakte ho ya koi bhi photo upload karke seedha bol sakte 
       }
 
       c.toBlob((blob) => {
+        prog.remove();
         const editedFile = new File([blob], `edited-${effect}.jpg`, { type: "image/jpeg" });
         lastImageFile = editedFile;
-        appendBotMessage(`Edited (${effect}) ready!`, URL.createObjectURL(blob), editedFile);
+        appendBotMessage(`✅ Edited (${effect}) ready!`, URL.createObjectURL(blob), editedFile);
       }, "image/jpeg", 0.94);
     };
     img.src = url;
+  }
+
+  // Backup intent detector if Gemini forgets [[ACTION:...]]
+  function inferFallbackAction(userText) {
+    const t = (userText || "").toLowerCase();
+    if (!lastImageFile) return null;
+
+    if (/(remove|hata|clean|delete).*?(bg|background)|(bg|background).*?(remove|hata)/.test(t)) {
+      if (/white|safed/.test(t)) return { type: "remove_bg", bg: "#ffffff" };
+      if (/blue|neela/.test(t)) return { type: "remove_bg", bg: "#2563eb" };
+      if (/red|laal/.test(t)) return { type: "remove_bg", bg: "#dc2626" };
+      return { type: "remove_bg", bg: "transparent" };
+    }
+    if (/(white|safed)\s*(bg|background)/.test(t)) return { type: "remove_bg", bg: "#ffffff" };
+    if (/(blue|neela)\s*(bg|background)/.test(t)) return { type: "remove_bg", bg: "#2563eb" };
+    if (/(red|laal)\s*(bg|background)/.test(t)) return { type: "remove_bg", bg: "#dc2626" };
+
+    if (/passport|6\s*photo/.test(t) && /(send|bhej|daal|set|le\s*jao|open)/.test(t)) {
+      return { type: "send_to_passport" };
+    }
+    if (/aadhaar/.test(t) && /(send|bhej|daal|set)/.test(t)) {
+      return { type: "send_to_aadhaar" };
+    }
+    const kbMatch = t.match(/(\d+)\s*kb/);
+    if (kbMatch && /(compress|resize|kam|size)/.test(t)) {
+      return { type: "edit_chat_image", effect: "compress_kb", kb: parseInt(kbMatch[1], 10) };
+    }
+    return null;
   }
 
   function executeAction(action) {
@@ -564,16 +643,19 @@ Yahan aap kuch bhi puch sakte ho ya koi bhi photo upload karke seedha bol sakte 
     bar.className = "ai-img-actions";
 
     const tools = [
-      ["📸 Passport", "passport"],
-      ["🪪 Aadhaar", "aadhaar"],
-      ["📐 Resize", "resize"],
-      ["📚 Multi", "multi"]
+      ["🪄 Remove BG", () => runChatRemoveBg("transparent")],
+      ["📸 Passport", () => sendFileToTool("passport", fileRef)],
+      ["🪪 Aadhaar", () => sendFileToTool("aadhaar", fileRef)],
+      ["📐 Resize", () => sendFileToTool("resize", fileRef)]
     ];
-    tools.forEach(([label, key]) => {
+    tools.forEach(([label, fn]) => {
       const b = document.createElement("button");
       b.className = "ai-chip-act";
       b.textContent = label;
-      b.onclick = () => sendFileToTool(key, fileRef);
+      b.onclick = () => {
+        lastImageFile = fileRef;
+        fn();
+      };
       bar.appendChild(b);
     });
 
@@ -639,7 +721,7 @@ Yahan aap kuch bhi puch sakte ho ya koi bhi photo upload karke seedha bol sakte 
     clearAttachment();
     appendUserMessage(text, imgPack?.dataUrl || null, imgPack?.file || null);
 
-    const typingDiv = appendBotMessage("Thinking...");
+    const prog = createProgressBubble("🤖 Gemini soch raha hai...", true);
     isBusy = true;
     sendBtn.disabled = true;
 
@@ -655,7 +737,7 @@ Yahan aap kuch bhi puch sakte ho ya koi bhi photo upload karke seedha bol sakte 
       });
 
       const data = await res.json();
-      typingDiv.remove();
+      prog.remove();
 
       if (!res.ok || data.error) {
         appendBotMessage(data.error || "API error aaya hai.", null, null, true);
@@ -663,7 +745,7 @@ Yahan aap kuch bhi puch sakte ho ya koi bhi photo upload karke seedha bol sakte 
       }
 
       let replyText = data.reply || "";
-      const match = replyText.match(/\[\[ACTION:(\{.*?\})\]\]/s);
+      const match = replyText.match(/\[\[\s*ACTION\s*:\s*(\{[\s\S]*?\})\s*\]\]/i);
       let actionObj = null;
       if (match) {
         replyText = replyText.replace(match[0], "").trim();
@@ -672,8 +754,17 @@ Yahan aap kuch bhi puch sakte ho ya koi bhi photo upload karke seedha bol sakte 
         } catch {}
       }
 
-      if (replyText) appendBotMessage(replyText);
-      else if (!actionObj) appendBotMessage("Done!");
+      if (!actionObj) {
+        actionObj = inferFallbackAction(text);
+      }
+
+      if (replyText && !actionObj) {
+        appendBotMessage(replyText);
+      } else if (replyText && actionObj && actionObj.type !== "remove_bg") {
+        appendBotMessage(replyText);
+      } else if (!replyText && !actionObj) {
+        appendBotMessage("Done!");
+      }
 
       if (actionObj) executeAction(actionObj);
 
@@ -681,7 +772,7 @@ Yahan aap kuch bhi puch sakte ho ya koi bhi photo upload karke seedha bol sakte 
       chatHistory.push({ role: "model", text: replyText || "Done!" });
       if (chatHistory.length > 16) chatHistory = chatHistory.slice(-16);
     } catch (err) {
-      typingDiv.remove();
+      prog.remove();
       appendBotMessage("Network error — check Cloudflare deployment.", null, null, true);
     } finally {
       isBusy = false;
