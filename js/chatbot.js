@@ -11,7 +11,7 @@
           <div class="ai-logo-dot">✨</div>
           <div>
             <strong>DocStudio AI</strong>
-            <span>Full Gemini • Free Photo Studio</span>
+            <span>Autonomous Gemini • Full Control</span>
           </div>
         </div>
         <div class="ai-head-actions">
@@ -23,17 +23,18 @@
 
       <div class="ai-messages" id="aiMessages">
         <div class="ai-msg bot">Namaste! Main <b>DocStudio AI</b> hoon ✨
-Koi bhi sawal puchein ya photo upload karke seedha bolein:
-• "Enhance aur white background karke passport mein daalo"
-• "Iska background remove karo" / "Blue background lagao"
-• "Photo clean / sharpen / bright / B&W / 100KB / PDF banao"</div>
+Mujhe poora control mila hua hai — aap kuch bhi naturally bol sakte ho:
+• Photo bhej kar sirf "6" ya "12 white bg" likho
+• "Enhance + white background + passport"
+• "3+3 banao", "50kb pdf", "Aadhaar B&W print"
+• Ya koi bhi normal Gemini sawal pucho!</div>
       </div>
 
       <div class="ai-quick-prompts">
         <button class="ai-quick-btn" data-prompt="Is photo ko HD enhance aur clean karo">✨ HD Enhance</button>
-        <button class="ai-quick-btn" data-prompt="Is photo ka background remove karo">🪄 Remove BG</button>
-        <button class="ai-quick-btn" data-prompt="Is photo mein pure white background lagao">⬜ White BG</button>
-        <button class="ai-quick-btn" data-prompt="Is photo ko passport mein daal do">📸 Passport</button>
+        <button class="ai-quick-btn" data-prompt="Background remove karo">🪄 Remove BG</button>
+        <button class="ai-quick-btn" data-prompt="White background karke 6 passport photo banao">📸 White BG + 6</button>
+        <button class="ai-quick-btn" data-prompt="100KB mein compress karo">📐 100KB</button>
       </div>
 
       <div class="ai-footer">
@@ -46,7 +47,7 @@ Koi bhi sawal puchein ya photo upload karke seedha bolein:
           <div class="ai-input-row">
             <input type="file" id="aiFileInput" accept="image/*" hidden />
             <button class="ai-icon-btn" id="aiUploadBtn" type="button" title="Attach Photo" style="height:42px; padding:0 12px;">📎</button>
-            <textarea id="aiTextInput" class="ai-textarea" rows="1" placeholder="Ask anything or edit your photo..."></textarea>
+            <textarea id="aiTextInput" class="ai-textarea" rows="1" placeholder="Type anything (e.g. '6', 'white bg', 'enhance')..."></textarea>
             <button class="ai-send-btn" id="aiSendBtn" type="button">Send</button>
           </div>
         </div>
@@ -162,6 +163,18 @@ Koi bhi sawal puchein ya photo upload karke seedha bolein:
   });
   sendBtn.addEventListener("click", sendMessage);
 
+  function getAppContext() {
+    const activeSec = document.querySelector(".tab-view.active");
+    return {
+      activeTab: activeSec ? activeSec.id : "homeTab",
+      hasChatImage: Boolean(lastImageFile || pendingImage),
+      passportLoadedCount: document.querySelectorAll("#ppPersonTabs .has-file").length,
+      aadhaarFront: document.getElementById("frontStatus")?.textContent || "Empty",
+      aadhaarBack: document.getElementById("backStatus")?.textContent || "Empty",
+      multiPageCount: document.getElementById("pageCountBadge")?.textContent || "0/50"
+    };
+  }
+
   function packImageInMemory(file, maxDim = 1200) {
     return new Promise((resolve, reject) => {
       const url = URL.createObjectURL(file);
@@ -244,10 +257,19 @@ Koi bhi sawal puchein ya photo upload karke seedha bolein:
     };
   }
 
-  // Wait for lazy-loaded tab modules (fixes blank Passport box!)
-  async function waitForGlobal(fnName, timeoutMs = 4500) {
+  async function waitForGlobal(fnName, fallbackScript = null, timeoutMs = 5000) {
     const start = Date.now();
+    let injected = false;
     while (typeof window[fnName] !== "function") {
+      if (!injected && fallbackScript && Date.now() - start > 500) {
+        injected = true;
+        if (!document.querySelector(`script[src*="${fallbackScript}"]`)) {
+          const s = document.createElement("script");
+          s.type = "module";
+          s.src = fallbackScript;
+          document.body.appendChild(s);
+        }
+      }
       if (Date.now() - start > timeoutMs) return false;
       await new Promise((r) => setTimeout(r, 50));
     }
@@ -264,70 +286,11 @@ Koi bhi sawal puchein ya photo upload karke seedha bolein:
     return true;
   }
 
-  async function sendFileToTool(tool, file, opts = {}) {
-    if (!file) {
-      appendBotMessage("Pehle chat mein ek photo upload ya paste karein.", null, null, true);
-      return;
-    }
-
-    const prog = createProgressBubble("📤 Tool open aur photo load ho rahi hai...", true);
-
-    if (tool === "passport") {
-      window.switchTab("passportTab");
-      const ready = await waitForGlobal("handlePassportPaste");
-      if (ready && window.handlePassportPaste) {
-        window.handlePassportPaste(file);
-      } else {
-        pushFileToInput("ppUpload", file);
-      }
-      prog.remove();
-      appendBotMessage("✅ Photo Passport Studio mein load ho gayi hai!");
-    } else if (tool === "aadhaar") {
-      window.switchTab("aadhaarTab");
-      await waitForGlobal("renderA4");
-      pushFileToInput("aadhaarFileInput", file);
-      prog.remove();
-      appendBotMessage("✅ Photo Aadhaar (A4) mein bhej di gayi hai!");
-    } else if (tool === "cardprint") {
-      window.switchTab("cardPrintTab");
-      await waitForGlobal("renderCardPrintA4");
-      pushFileToInput("cpFileInput", file);
-      prog.remove();
-      appendBotMessage("✅ Photo Card Print mein bhej di gayi hai!");
-    } else if (tool === "multi") {
-      window.switchTab("multiTab");
-      await waitForGlobal("renderMultiGrid");
-      pushFileToInput("multiFileInput", file);
-      prog.remove();
-      appendBotMessage("✅ Photo Multi-Page mein add kar di gayi hai!");
-    } else if (tool === "resize") {
-      window.switchTab("resizeTab");
-      await waitForGlobal("processResizeFile");
-      if (opts.size) {
-        const valEl = document.getElementById("targetSizeVal");
-        const unitEl = document.getElementById("targetSizeUnit");
-        if (valEl) valEl.value = opts.size;
-        if (unitEl) unitEl.value = opts.unit || "KB";
-      }
-      if (typeof window.handleResizeUpload === "function") {
-        window.handleResizeUpload(file);
-      } else {
-        pushFileToInput("resizeFileInput", file);
-      }
-      prog.remove();
-      appendBotMessage("✅ Photo Resize tool mein bhej di gayi hai!");
-    } else {
-      prog.remove();
-    }
-
-    if (drawer.classList.contains("fullscreen")) toggleFullscreen();
-  }
-
+  // ---------------- IMAGE EDITING ENGINES ----------------
   function runChatRemoveBg(bgColor = "transparent") {
     return new Promise(async (resolve) => {
       if (!lastImageFile) {
-        appendBotMessage("Pehle chat mein photo upload karein jiska background remove karna hai.", null, null, true);
-        return resolve();
+        return resolve({ ok: false, error: "No image attached in chat yet." });
       }
 
       const prog = createProgressBubble("🪄 AI Background Remover load ho raha hai...", false);
@@ -377,25 +340,20 @@ Koi bhi sawal puchein ya photo upload karke seedha bolein:
             prog.remove();
             const outFile = new File([outBlob], `bg-removed.${ext}`, { type: mime });
             lastImageFile = outFile;
-            const previewUrl = URL.createObjectURL(outBlob);
-            const label = isTransparent
-              ? "✅ Background removed (Transparent PNG)!"
-              : `✅ Background changed (${bgColor})!`;
-            appendBotMessage(label, previewUrl, outFile);
-            resolve();
+            const label = isTransparent ? "✅ Background removed (Transparent PNG)" : `✅ Background changed (${bgColor})`;
+            appendBotMessage(label, URL.createObjectURL(outBlob), outFile);
+            resolve({ ok: true, bgColor, filename: outFile.name });
           }, mime, 0.95);
         };
-        img.onerror = () => { prog.remove(); resolve(); };
+        img.onerror = () => { prog.remove(); resolve({ ok: false, error: "Image decode failed" }); };
         img.src = fgUrl;
       } catch (err) {
         prog.remove();
-        appendBotMessage("Background remove failed: " + (err.message || "Network error"), null, null, true);
-        resolve();
+        resolve({ ok: false, error: err.message || "Background removal failed" });
       }
     });
   }
 
-  // Free Studio HD Enhance (Auto-Exposure + Skin/Noise Clean + Crisp Sharpen + Color Pop)
   function applyHdEnhanceCanvas(img) {
     const maxDim = 1100;
     let w = img.width, h = img.height;
@@ -415,7 +373,6 @@ Koi bhi sawal puchein ya photo upload karke seedha bolein:
     const data = imgData.data;
     const src = new Uint8ClampedArray(data);
 
-    // 1. Auto-exposure histogram & gamma lift
     const hist = new Uint32Array(256);
     const total = w * h;
     for (let i = 0; i < src.length; i += 4) {
@@ -424,15 +381,9 @@ Koi bhi sawal puchein ya photo upload karke seedha bolein:
     }
 
     let low = 0, high = 255, acc = 0;
-    for (let i = 0; i < 256; i++) {
-      acc += hist[i];
-      if (acc >= total * 0.015) { low = i; break; }
-    }
+    for (let i = 0; i < 256; i++) { acc += hist[i]; if (acc >= total * 0.015) { low = i; break; } }
     acc = 0;
-    for (let i = 255; i >= 0; i--) {
-      acc += hist[i];
-      if (acc >= total * 0.015) { high = i; break; }
-    }
+    for (let i = 255; i >= 0; i--) { acc += hist[i]; if (acc >= total * 0.015) { high = i; break; } }
 
     const gammaLUT = new Uint8Array(256);
     const rangeLUT = new Float32Array(256);
@@ -458,7 +409,6 @@ Koi bhi sawal puchein ya photo upload karke seedha bolein:
       }
     }
 
-    // 2. Bilateral noise smooth + unsharp detail boost + slight vibrance
     const offsets = [-w * 4 - 4, -w * 4, -w * 4 + 4, -4, 0, 4, w * 4 - 4, w * 4, w * 4 + 4];
     const spatialW = [1, 2, 1, 2, 4, 2, 1, 2, 1];
 
@@ -475,15 +425,10 @@ Koi bhi sawal puchein ya photo upload karke seedha bolein:
           const nR = src[nIdx], nG = src[nIdx + 1], nB = src[nIdx + 2];
           const sw = spatialW[k];
 
-          blurR += nR * sw;
-          blurG += nG * sw;
-          blurB += nB * sw;
-
+          blurR += nR * sw; blurG += nG * sw; blurB += nB * sw;
           const diff = Math.min(255, Math.round((Math.abs(cR - nR) + Math.abs(cG - nG) + Math.abs(cB - nB)) / 3));
           const bw = sw * rangeLUT[diff];
-          sumR += nR * bw;
-          sumG += nG * bw;
-          sumB += nB * bw;
+          sumR += nR * bw; sumG += nG * bw; sumB += nB * bw;
           wSum += bw;
         }
 
@@ -511,7 +456,7 @@ Koi bhi sawal puchein ya photo upload karke seedha bolein:
   }
 
   async function runGeminiAiImageEdit(prompt) {
-    const prog = createProgressBubble("🎨 Gemini AI Photo bana raha hai...", true);
+    const prog = createProgressBubble("🎨 Gemini AI Image Engine chal raha hai...", true);
     try {
       let packed = null;
       if (lastImageFile) packed = await packImageInMemory(lastImageFile, 1024);
@@ -529,17 +474,13 @@ Koi bhi sawal puchein ya photo upload karke seedha bolein:
       prog.remove();
 
       if (!data.ok || !data.image) {
-        if (data.billingRequired) {
-          appendBotMessage(
-            "⚠️ Google Gemini Free API Key par AI kapde/scene generate band hai (Billing required).\nFree HD Enhance, Background Remove, Crop, B&W, Bright, Resize, PDF sab 100% chalenge!",
-            null,
-            null,
-            true
-          );
-        } else {
-          appendBotMessage(data.error || "AI image edit fail hua.", null, null, true);
-        }
-        return;
+        return {
+          ok: false,
+          billingRequired: Boolean(data.billingRequired),
+          error: data.billingRequired
+            ? "Google Gemini Free Tier does not include Nano Banana image generation (billing required on Google AI Studio)."
+            : (data.error || "AI image edit failed")
+        };
       }
 
       const bin = atob(data.image.data);
@@ -549,21 +490,19 @@ Koi bhi sawal puchein ya photo upload karke seedha bolein:
       const outFile = new File([outBlob], "gemini-edit.png", { type: outBlob.type });
       lastImageFile = outFile;
       appendBotMessage(data.text || "✨ AI Photo ready!", URL.createObjectURL(outBlob), outFile);
+      return { ok: true };
     } catch (err) {
       prog.remove();
-      appendBotMessage("Image edit error: " + err.message, null, null, true);
+      return { ok: false, error: err.message };
     }
   }
 
-  function applyChatImageEdit(effect, action = {}) {
+  function applyChatImageEdit(operation, targetKb = 100) {
     return new Promise((resolve) => {
-      if (!lastImageFile) {
-        appendBotMessage("Pehle chat mein ek photo upload karein.", null, null, true);
-        return resolve();
-      }
+      if (!lastImageFile) return resolve({ ok: false, error: "No image attached in chat yet." });
 
       const prog = createProgressBubble(
-        effect === "enhance" ? "✨ HD Enhance & Skin Clean ho raha hai..." : `🎨 Photo edit ho rahi hai (${effect})...`,
+        operation === "enhance" ? "✨ HD Enhance & Clean ho raha hai..." : `🎨 Editing photo (${operation})...`,
         true
       );
       const url = URL.createObjectURL(lastImageFile);
@@ -571,11 +510,10 @@ Koi bhi sawal puchein ya photo upload karke seedha bolein:
       img.onload = async () => {
         URL.revokeObjectURL(url);
 
-        if (effect === "to_pdf") {
+        if (operation === "to_pdf") {
           if (!window.jspdf?.jsPDF) {
             prog.remove();
-            appendBotMessage("PDF engine load ho raha hai, 2 second baad try karein.", null, null, true);
-            return resolve();
+            return resolve({ ok: false, error: "PDF library still loading, try again." });
           }
           const { jsPDF } = window.jspdf;
           const orient = img.width > img.height ? "l" : "p";
@@ -591,13 +529,12 @@ Koi bhi sawal puchein ya photo upload karke seedha bolein:
           pdf.addImage(c.toDataURL("image/jpeg", 0.92), "JPEG", (pageW - w) / 2, (pageH - h) / 2, w, h);
           pdf.save(`photo-${Date.now()}.pdf`);
           prog.remove();
-          appendBotMessage("📄 PDF download ho gaya!");
-          return resolve();
+          return resolve({ ok: true, message: "PDF downloaded." });
         }
 
-        if (effect === "compress_kb") {
-          const targetKb = Math.max(10, Number(action.kb) || 100);
-          const targetBytes = targetKb * 1024;
+        if (operation === "compress_kb") {
+          const kb = Math.max(10, Number(targetKb) || 100);
+          const targetBytes = kb * 1024;
           let scale = 1.0, bestBlob = null;
           for (let pass = 0; pass < 7; pass++) {
             const c = document.createElement("canvas");
@@ -619,38 +556,40 @@ Koi bhi sawal puchein ya photo upload karke seedha bolein:
           }
           prog.remove();
           if (bestBlob) {
-            const outFile = new File([bestBlob], `compressed-${targetKb}kb.jpg`, { type: "image/jpeg" });
+            const outFile = new File([bestBlob], `compressed-${kb}kb.jpg`, { type: "image/jpeg" });
             lastImageFile = outFile;
             const kbSize = (bestBlob.size / 1024).toFixed(1);
             appendBotMessage(`✅ Compressed to ${kbSize} KB!`, URL.createObjectURL(bestBlob), outFile);
+            return resolve({ ok: true, size_kb: kbSize });
           }
-          return resolve();
+          return resolve({ ok: false, error: "Could not compress" });
         }
 
         let outCanvas;
-        if (effect === "enhance") {
+        if (operation === "enhance") {
           outCanvas = applyHdEnhanceCanvas(img);
         } else {
           outCanvas = document.createElement("canvas");
           const ctx = outCanvas.getContext("2d");
-          if (effect === "rotate90" || effect === "rotate180") {
-            const deg = effect === "rotate180" ? 180 : 90;
+          if (operation === "rotate90" || operation === "rotate180") {
+            const deg = operation === "rotate180" ? 180 : 90;
             outCanvas.width = deg === 90 ? img.height : img.width;
             outCanvas.height = deg === 90 ? img.width : img.height;
             ctx.translate(outCanvas.width / 2, outCanvas.height / 2);
             ctx.rotate((deg * Math.PI) / 180);
             ctx.drawImage(img, -img.width / 2, -img.height / 2);
-          } else if (effect === "fliph" || effect === "flipv") {
+          } else if (operation === "fliph" || operation === "flipv") {
             outCanvas.width = img.width; outCanvas.height = img.height;
-            ctx.translate(effect === "fliph" ? outCanvas.width : 0, effect === "flipv" ? outCanvas.height : 0);
-            ctx.scale(effect === "fliph" ? -1 : 1, effect === "flipv" ? -1 : 1);
+            ctx.translate(operation === "fliph" ? outCanvas.width : 0, operation === "flipv" ? outCanvas.height : 0);
+            ctx.scale(operation === "fliph" ? -1 : 1, operation === "flipv" ? -1 : 1);
             ctx.drawImage(img, 0, 0);
-          } else if (effect === "crop_passport") {
-            outCanvas.width = 720; outCanvas.height = 900;
-            const scale = Math.max(720 / img.width, 900 / img.height);
+          } else if (operation === "crop_passport" || operation === "crop_square") {
+            const tw = 720, th = operation === "crop_square" ? 720 : 900;
+            outCanvas.width = tw; outCanvas.height = th;
+            const scale = Math.max(tw / img.width, th / img.height);
             const dw = img.width * scale, dh = img.height * scale;
-            ctx.drawImage(img, (720 - dw) / 2, (900 - dh) / 2, dw, dh);
-          } else if (effect === "sharpen") {
+            ctx.drawImage(img, (tw - dw) / 2, (th - dh) / 2, dw, dh);
+          } else if (operation === "sharpen") {
             outCanvas.width = img.width; outCanvas.height = img.height;
             ctx.drawImage(img, 0, 0);
             const imgData = ctx.getImageData(0, 0, outCanvas.width, outCanvas.height);
@@ -670,150 +609,234 @@ Koi bhi sawal puchein ya photo upload karke seedha bolein:
             ctx.putImageData(imgData, 0, 0);
           } else {
             outCanvas.width = img.width; outCanvas.height = img.height;
-            if (effect === "bw") ctx.filter = "grayscale(1) contrast(1.15)";
-            else if (effect === "bright") ctx.filter = "brightness(1.15) contrast(1.06)";
-            else if (effect === "contrast") ctx.filter = "contrast(1.28) saturate(1.12)";
-            else if (effect === "blur") ctx.filter = "blur(4px)";
+            if (operation === "bw") ctx.filter = "grayscale(1) contrast(1.15)";
+            else if (operation === "bright") ctx.filter = "brightness(1.15) contrast(1.06)";
+            else if (operation === "contrast") ctx.filter = "contrast(1.28) saturate(1.12)";
+            else if (operation === "blur") ctx.filter = "blur(4px)";
             ctx.drawImage(img, 0, 0);
           }
         }
 
         outCanvas.toBlob((blob) => {
           prog.remove();
-          const editedFile = new File([blob], `edited-${effect}.jpg`, { type: "image/jpeg" });
+          const editedFile = new File([blob], `edited-${operation}.jpg`, { type: "image/jpeg" });
           lastImageFile = editedFile;
-          const msg = effect === "enhance" ? "✨ HD Enhance & Clean ready!" : `✅ Edited (${effect}) ready!`;
+          const msg = operation === "enhance" ? "✨ HD Enhance & Clean ready!" : `✅ Edited (${operation}) ready!`;
           appendBotMessage(msg, URL.createObjectURL(blob), editedFile);
-          resolve();
+          resolve({ ok: true, operation });
         }, "image/jpeg", 0.94);
       };
-      img.onerror = () => { prog.remove(); resolve(); };
+      img.onerror = () => { prog.remove(); resolve({ ok: false, error: "Image load failed" }); };
       img.src = url;
     });
   }
 
-  // Smart multi-action parser + free fallback (prevents fake replies & billing errors for clean/enhance)
-  function inferFallbackActions(userText) {
-    const t = (userText || "").toLowerCase();
-    const actions = [];
-    if (!lastImageFile) return actions;
+  // ---------------- NATIVE GEMINI FUNCTION EXECUTOR ----------------
+  async function executeToolCall(fnCall) {
+    const name = fnCall.name;
+    const args = fnCall.args || {};
 
-    if (/(enhance|remini|clean|saaf|clear|hd|quality)/.test(t)) {
-      actions.push({ type: "edit_chat_image", effect: "enhance" });
+    if (name === "open_tool") {
+      if (args.tab && window.switchTab) {
+        window.switchTab(args.tab);
+        return { ok: true, opened: args.tab };
+      }
+      return { ok: false, error: "Invalid tab" };
     }
 
-    if (/(white|safed)\s*(bg|background|krke|karke)/.test(t) || /(bg|background).*?(white|safed)/.test(t)) {
-      actions.push({ type: "remove_bg", bg: "#ffffff" });
-    } else if (/(blue|neela)\s*(bg|background|krke|karke)/.test(t) || /(bg|background).*?(blue|neela)/.test(t)) {
-      actions.push({ type: "remove_bg", bg: "#2563eb" });
-    } else if (/(red|laal)\s*(bg|background|krke|karke)/.test(t) || /(bg|background).*?(red|laal)/.test(t)) {
-      actions.push({ type: "remove_bg", bg: "#dc2626" });
-    } else if (/(remove|hata|delete).*?(bg|background)|(bg|background).*?(remove|hata)|transparent/.test(t)) {
-      actions.push({ type: "remove_bg", bg: "transparent" });
+    if (name === "process_chat_photo") {
+      const op = args.operation;
+      if (op === "remove_bg") return await runChatRemoveBg(args.bg_color || "transparent");
+      if (op === "ai_edit") return await runGeminiAiImageEdit(args.prompt || "Enhance this photo");
+      return await applyChatImageEdit(op, args.target_kb);
     }
 
-    const kbMatch = t.match(/(\d+)\s*kb/);
-    if (kbMatch && /(compress|resize|kam|size)/.test(t)) {
-      actions.push({ type: "edit_chat_image", effect: "compress_kb", kb: parseInt(kbMatch[1], 10) });
-    }
+    if (name === "setup_passport_sheet") {
+      const prog = createProgressBubble("📸 Passport Studio set ho raha hai...", true);
+      window.switchTab("passportTab");
+      const ready = await waitForGlobal("handlePassportPaste", "js/passport.js");
+      if (!ready) {
+        prog.remove();
+        return { ok: false, error: "Passport module failed to load" };
+      }
 
-    if (/passport|6\s*photo|sheet/.test(t) && /(daal|bhej|send|set|le\s*jao|bnana|banana|open)/.test(t)) {
-      actions.push({ type: "send_to_passport" });
-    } else if (/^6\s*photo$|^passport$/.test(t.trim())) {
-      actions.push({ type: "send_to_passport" });
-    } else if (/aadhaar/.test(t) && /(daal|bhej|send|set)/.test(t)) {
-      actions.push({ type: "send_to_aadhaar" });
-    }
-
-    return actions;
-  }
-
-  async function executeAction(action) {
-    if (!action || !action.type) return;
-    switch (action.type) {
-      case "remove_bg":
-        await runChatRemoveBg(action.bg || "transparent");
-        break;
-      case "ai_image_edit":
-        await runGeminiAiImageEdit(action.prompt || "Enhance this image");
-        break;
-      case "edit_chat_image":
-        await applyChatImageEdit(action.effect || "bw", action);
-        break;
-      case "open_tab":
-        if (action.tab && window.switchTab) {
-          window.switchTab(action.tab);
-          if (drawer.classList.contains("fullscreen")) toggleFullscreen();
-        }
-        break;
-      case "send_to_passport":
-        await sendFileToTool("passport", lastImageFile);
-        break;
-      case "send_to_aadhaar":
-        await sendFileToTool("aadhaar", lastImageFile);
-        break;
-      case "send_to_cardprint":
-        await sendFileToTool("cardprint", lastImageFile);
-        break;
-      case "send_to_multi":
-        await sendFileToTool("multi", lastImageFile);
-        break;
-      case "send_to_resize":
-        await sendFileToTool("resize", lastImageFile, { size: action.size, unit: action.unit });
-        break;
-      case "aadhaar_filter": {
-        window.switchTab("aadhaarTab");
-        await waitForGlobal("setAadhaarFilter");
-        const btn = document.querySelector(`#aadhaarTab [data-filter="${action.filter}"]`);
-        if (btn) btn.click();
-        break;
+      if (args.clear_all) {
+        document.getElementById("ppClearAllBtn")?.click();
       }
-      case "aadhaar_size": {
-        window.switchTab("aadhaarTab");
-        await waitForGlobal("setSize");
-        const btn = document.querySelector(`#aadhaarTab [data-size="${action.size}"]`);
-        if (btn) btn.click();
-        break;
+      if ([1, 2, 3].includes(Number(args.mode))) {
+        document.querySelector(`#ppModeGroup [data-ppmode="${args.mode}"]`)?.click();
       }
-      case "passport_mode": {
-        window.switchTab("passportTab");
-        await waitForGlobal("handlePassportPaste");
-        const btn = document.querySelector(`#ppModeGroup [data-ppmode="${action.mode}"]`);
-        if (btn) btn.click();
-        break;
+      if (args.person_slot && args.person_slot >= 1 && args.person_slot <= 5) {
+        document.getElementById(`ppPersonTab${args.person_slot - 1}`)?.click();
       }
-      case "passport_rows": {
-        window.switchTab("passportTab");
-        await waitForGlobal("handlePassportPaste");
-        const btn = document.querySelector(`#ppRowTemplates [data-rows="${action.rows}"]`);
-        if (btn) btn.click();
-        break;
+      if (args.rows) {
+        const r = Math.max(1, Math.min(6, Number(args.rows)));
+        document.querySelector(`#ppRowTemplates [data-rows="${r}"]`)?.click();
       }
-      case "passport_tone": {
-        window.switchTab("passportTab");
-        await waitForGlobal("handlePassportPaste");
+      if (args.border) {
+        document.querySelector(`#ppBorderTemplates [data-border="${args.border}"]`)?.click();
+      }
+      if (args.tone) {
         const map = {
           none: "none",
           bright: "brightness(1.06) contrast(1.05)",
           warm: "saturate(1.12) sepia(0.08) brightness(1.03)",
           bw: "grayscale(1) contrast(1.1)"
         };
-        const fVal = map[action.tone] || "none";
-        const btn = document.querySelector(`#ppFilterTemplates [data-filter="${fVal}"]`);
-        if (btn) btn.click();
-        break;
+        const f = map[args.tone] || "none";
+        document.querySelector(`#ppFilterTemplates [data-filter="${f}"]`)?.click();
       }
-      case "calc_age": {
-        window.switchTab("ageTab");
-        await waitForGlobal("onManualDateInput");
-        const dobEl = document.getElementById("ageDobText");
-        if (dobEl && action.dob) {
-          dobEl.value = action.dob;
-          window.onManualDateInput("dob");
+
+      if (args.load_chat_photo) {
+        if (!lastImageFile) {
+          prog.remove();
+          return { ok: false, error: "No image in chat to load into Passport Studio." };
         }
-        break;
+        window.handlePassportPaste(lastImageFile);
+        // Wait for async image decode in passport.js
+        const t0 = Date.now();
+        while (Date.now() - t0 < 2000) {
+          const emptyEl = document.getElementById("ppEmptyMsg");
+          if (emptyEl && emptyEl.style.display === "none") break;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        await new Promise((r) => setTimeout(r, 80));
       }
+
+      if (args.download_jpg) document.getElementById("ppDownloadBtn")?.click();
+      if (args.print_sheet) document.getElementById("ppPrintBtn")?.click();
+
+      prog.remove();
+      if (drawer.classList.contains("fullscreen")) toggleFullscreen();
+      return { ok: true, message: "Passport Studio updated successfully." };
     }
+
+    if (name === "setup_aadhaar_sheet") {
+      const prog = createProgressBubble("🪪 Aadhaar Sheet set ho rahi hai...", true);
+      window.switchTab("aadhaarTab");
+      await waitForGlobal("renderA4");
+
+      if (args.clear_all && window.clearAllAadhaar) window.clearAllAadhaar();
+      if (args.target_side && window.setNextTarget) window.setNextTarget(args.target_side);
+      if (args.load_chat_photo && lastImageFile) {
+        pushFileToInput("aadhaarFileInput", lastImageFile);
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      if (args.swap_sides && window.swapAadhaarSides) window.swapAadhaarSides();
+      if (args.filter) document.querySelector(`#aadhaarTab [data-filter="${args.filter}"]`)?.click();
+      if (args.size) document.querySelector(`#aadhaarTab [data-size="${args.size}"]`)?.click();
+      if (typeof args.show_border === "boolean") {
+        const cb = document.getElementById("borderCheck");
+        if (cb) { cb.checked = args.show_border; window.renderA4?.(); }
+      }
+      if (args.export_type === "pdf") window.downloadAadhaarPDF?.();
+      else if (args.export_type === "jpg") window.downloadAadhaarJPG?.();
+      else if (args.export_type === "print") window.printAadhaar?.();
+      else if (args.export_type === "multipage") window.addAadhaarToMultiPage?.();
+
+      prog.remove();
+      if (drawer.classList.contains("fullscreen")) toggleFullscreen();
+      return { ok: true, message: "Aadhaar tool updated." };
+    }
+
+    if (name === "setup_card_print") {
+      const prog = createProgressBubble("💳 Card Print set ho raha hai...", true);
+      window.switchTab("cardPrintTab");
+      await waitForGlobal("renderCardPrintA4", "js/cardprint.js");
+
+      if (args.card_count) document.querySelector(`#cpCountGroup [data-cpcount="${args.card_count}"]`)?.click();
+      if (args.card_mode) document.querySelector(`#cpModeGroup [data-cpmode="${args.card_mode}"]`)?.click();
+      if (typeof args.border_enabled === "boolean") {
+        const cb = document.getElementById("cpBorderCheck");
+        if (cb) { cb.checked = args.border_enabled; window.renderCardPrintA4?.(); }
+      }
+      if (args.load_chat_photo && lastImageFile) {
+        pushFileToInput("cpFileInput", lastImageFile);
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      if (args.export_type === "pdf") window.downloadCardPrintPDF?.();
+      else if (args.export_type === "jpg") window.downloadCardPrintJPG?.();
+      else if (args.export_type === "print") window.printCardPrintA4?.();
+      else if (args.export_type === "multipage") window.addCardPrintToMultiPage?.();
+
+      prog.remove();
+      if (drawer.classList.contains("fullscreen")) toggleFullscreen();
+      return { ok: true, message: "Card Print updated." };
+    }
+
+    if (name === "resize_document") {
+      const prog = createProgressBubble("📐 Resize Tool set ho raha hai...", true);
+      window.switchTab("resizeTab");
+      await waitForGlobal("processResizeFile", "js/resize.js");
+
+      if (args.target_size) {
+        const valEl = document.getElementById("targetSizeVal");
+        if (valEl) valEl.value = args.target_size;
+      }
+      if (args.unit) {
+        const unitEl = document.getElementById("targetSizeUnit");
+        if (unitEl) unitEl.value = args.unit;
+      }
+      if (args.format) {
+        const fmtEl = document.getElementById("resizeOutputFormat");
+        if (fmtEl) { fmtEl.value = args.format; window.onOutputFormatChange?.(); }
+      }
+      if (args.load_chat_photo && lastImageFile) {
+        if (typeof window.handleResizeUpload === "function") await window.handleResizeUpload(lastImageFile);
+        else pushFileToInput("resizeFileInput", lastImageFile);
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      if (args.filename) {
+        const nameEl = document.getElementById("resizeFileNameInput");
+        if (nameEl) nameEl.value = args.filename;
+      }
+      if (window.processResizeFile) await window.processResizeFile();
+      if (args.download && window.downloadResizedFile) window.downloadResizedFile();
+
+      prog.remove();
+      if (drawer.classList.contains("fullscreen")) toggleFullscreen();
+      return {
+        ok: true,
+        newSize: document.getElementById("statNewSize")?.textContent || "Done"
+      };
+    }
+
+    if (name === "manage_multipage") {
+      window.switchTab("multiTab");
+      await waitForGlobal("renderMultiGrid", "js/multi.js");
+      if (args.clear_all) window.clearAllDocs?.();
+      if (args.load_chat_photo && lastImageFile) {
+        pushFileToInput("multiFileInput", lastImageFile);
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      if (args.add_aadhaar) window.addAadhaarToMultiPage?.();
+      if (args.filter) document.querySelector(`#multiTab [data-mfilter="${args.filter}"]`)?.click();
+      if (args.export_type === "pdf") window.downloadMultiPDF?.();
+      else if (args.export_type === "jpg") window.downloadMultiJPGs?.();
+      else if (args.export_type === "print") window.printMultiPages?.();
+      return { ok: true, pages: document.getElementById("pageCountBadge")?.textContent };
+    }
+
+    if (name === "calculate_age") {
+      window.switchTab("ageTab");
+      await waitForGlobal("onManualDateInput", "js/age.js");
+      const dobEl = document.getElementById("ageDobText");
+      const tgtEl = document.getElementById("ageTargetText");
+      if (tgtEl && args.target_date) {
+        tgtEl.value = args.target_date;
+        window.onManualDateInput?.("target");
+      }
+      if (dobEl && args.dob) {
+        dobEl.value = args.dob;
+        window.onManualDateInput?.("dob");
+      }
+      return {
+        ok: true,
+        exactAge: document.getElementById("ageHeroValue")?.textContent || "Calculated"
+      };
+    }
+
+    return { ok: false, error: `Unknown function: ${name}` };
   }
 
   function addImageActionChips(container, fileRef, showDownload = false) {
@@ -823,8 +846,8 @@ Koi bhi sawal puchein ya photo upload karke seedha bolein:
     const tools = [
       ["✨ Enhance", () => applyChatImageEdit("enhance")],
       ["🪄 Remove BG", () => runChatRemoveBg("transparent")],
-      ["📸 Passport", () => sendFileToTool("passport", fileRef)],
-      ["📐 Resize", () => sendFileToTool("resize", fileRef)]
+      ["📸 Passport", () => executeToolCall({ name: "setup_passport_sheet", args: { load_chat_photo: true } })],
+      ["📐 Resize", () => executeToolCall({ name: "resize_document", args: { load_chat_photo: true } })]
     ];
     tools.forEach(([label, fn]) => {
       const b = document.createElement("button");
@@ -889,6 +912,7 @@ Koi bhi sawal puchein ya photo upload karke seedha bolein:
     return div;
   }
 
+  // ---------------- AUTONOMOUS GEMINI AGENT LOOP ----------------
   async function sendMessage() {
     if (isBusy) return;
     const text = textInput.value.trim();
@@ -899,22 +923,23 @@ Koi bhi sawal puchein ya photo upload karke seedha bolein:
     clearAttachment();
     appendUserMessage(text, imgPack?.dataUrl || null, imgPack?.file || null);
 
-    const prog = createProgressBubble("🤖 Gemini soch raha hai...", true);
     isBusy = true;
     sendBtn.disabled = true;
 
     try {
-      const res = await fetch("/api/chat", {
+      let prog = createProgressBubble("🤖 Gemini soch raha hai...", true);
+      let res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           message: text,
           history: chatHistory,
+          appContext: getAppContext(),
           image: imgPack ? { mimeType: imgPack.mimeType, data: imgPack.base64 } : null
         })
       });
 
-      const data = await res.json();
+      let data = await res.json();
       prog.remove();
 
       if (!res.ok || data.error) {
@@ -922,38 +947,64 @@ Koi bhi sawal puchein ya photo upload karke seedha bolein:
         return;
       }
 
-      let replyText = data.reply || "";
-      const actionRegex = /\[\[\s*ACTION\s*:\s*(\{[\s\S]*?\})\s*\]\]/gi;
-      let actions = [];
-      let m;
-      while ((m = actionRegex.exec(replyText)) !== null) {
-        try {
-          actions.push(JSON.parse(m[1]));
-        } catch {}
+      // Maintain temporary agent conversation loop for multi-step tool calling
+      const agentContents = [];
+      for (const h of chatHistory.slice(-10)) {
+        agentContents.push({ role: h.role, parts: [{ text: h.text }] });
       }
-      replyText = replyText.replace(actionRegex, "").trim();
+      if (data.sentUserContent) agentContents.push(data.sentUserContent);
 
-      // Override paid ai_image_edit if user only wanted free enhance / clean / bg remove / passport
-      const fallbackActions = inferFallbackActions(text);
-      if (fallbackActions.length && (!actions.length || actions.some(a => a.type === "ai_image_edit"))) {
-        actions = fallbackActions;
+      let finalReply = data.text || "";
+      let steps = 0;
+
+      while (data.functionCalls && data.functionCalls.length > 0 && steps < 5) {
+        steps++;
+        if (data.modelContent) agentContents.push(data.modelContent);
+
+        const fnResponseParts = [];
+        for (const fc of data.functionCalls) {
+          const resultObj = await executeToolCall(fc);
+          const respPart = {
+            functionResponse: {
+              name: fc.name,
+              response: resultObj
+            }
+          };
+          if (fc.id) respPart.functionResponse.id = fc.id;
+          fnResponseParts.push(respPart);
+        }
+
+        agentContents.push({ role: "user", parts: fnResponseParts });
+
+        prog = createProgressBubble("🤖 Gemini verify kar raha hai...", true);
+        res = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            agentContents,
+            appContext: getAppContext()
+          })
+        });
+        data = await res.json();
+        prog.remove();
+
+        if (!res.ok || data.error) {
+          appendBotMessage(data.error || "Agent continuation error.", null, null, true);
+          return;
+        }
+        if (data.text) finalReply = data.text;
       }
 
-      if (replyText && !actions.length) {
-        appendBotMessage(replyText);
-      } else if (!replyText && !actions.length) {
-        appendBotMessage("Done!");
-      }
-
-      for (const act of actions) {
-        await executeAction(act);
+      if (finalReply) {
+        appendBotMessage(finalReply);
+      } else {
+        appendBotMessage("✅ Kaam ho gaya!");
       }
 
       chatHistory.push({ role: "user", text: text || "[Photo attached]" });
-      chatHistory.push({ role: "model", text: replyText || "Done!" });
+      chatHistory.push({ role: "model", text: finalReply || "Done!" });
       if (chatHistory.length > 16) chatHistory = chatHistory.slice(-16);
     } catch (err) {
-      prog.remove();
       appendBotMessage("Network error — check Cloudflare deployment.", null, null, true);
     } finally {
       isBusy = false;
