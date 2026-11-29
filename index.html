@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>DocStudio Pro — Dark SaaS Print & Document Suite</title>
   <link rel="stylesheet" href="css/style.css" />
+  <link rel="stylesheet" href="css/chatbot.css" />
 </head>
 <body>
 
@@ -26,6 +27,7 @@
   </div>
 
   <nav class="top-nav" role="navigation">
+    <button class="nav-ai-btn" id="navAiBtn" type="button">✨ AI Chat</button>
     <button class="nav-link tab-btn active" data-tab="homeTab" onclick="switchTab('homeTab', this)">Home</button>
     <button class="nav-link" onclick="switchTab('homeTab'); document.getElementById('popularToolsSec').scrollIntoView({behavior:'smooth'});">Popular Tools</button>
     <button class="nav-link" onclick="switchTab('homeTab'); document.getElementById('utilityToolsSec').scrollIntoView({behavior:'smooth'});">Utility Tools</button>
@@ -883,5 +885,6 @@
 
 <script src="js/core.js"></script>
 <script src="js/aadhaar.js"></script>
+<script src="js/chatbot.js"></script>
 </body>
 </html>
