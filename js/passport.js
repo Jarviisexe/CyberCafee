@@ -1,6 +1,6 @@
 const upload = document.getElementById('ppUpload');
 const uploadLabelText = document.getElementById('ppUploadLabelText');
-const clearSlotBtn = document.getElementById('ppClearSlotBtn');
+const clearAllBtn = document.getElementById('ppClearAllBtn');
 const cropStage = document.getElementById('ppCropStage');
 const cropCanvas = document.getElementById('ppCropCanvas');
 const cropCtx = cropCanvas.getContext('2d');
@@ -27,10 +27,9 @@ function createPersonSlot() {
   };
 }
 
-// 5 independent person slots (Person 1 to Person 5)
 const persons = Array.from({ length: 5 }, createPersonSlot);
 
-let personMode = 1; // 1 = 6/Row (1-5 persons), 2 = 3+3 (2 persons), 3 = 2+2+2 (3 persons)
+let personMode = 1; // 1 = Person (6/Row, 1-5), 2 = 2 Person (3+3), 3 = Multiperson (2+2+2)
 let activePerson = 0;
 let selectedRows = 1;
 let selectedBorder = 'black3';
@@ -75,8 +74,7 @@ function syncPersonUI() {
   }
 
   const p = cur();
-  uploadLabelText.textContent = `Upload Photo (${activePerson + 1})`;
-  if (clearSlotBtn) clearSlotBtn.style.display = p.imgLoaded ? 'inline-block' : 'none';
+  uploadLabelText.textContent = `Upload Portrait Photo (${activePerson + 1})`;
 
   document.querySelectorAll('#ppFilterTemplates .pill-btn').forEach(b => {
     b.classList.toggle('active', b.dataset.filter === p.filter);
@@ -86,7 +84,7 @@ function syncPersonUI() {
   if (!p.imgLoaded) {
     cropCtx.clearRect(0, 0, 360, 450);
     const titleEl = emptyMsg.querySelector('strong');
-    if (titleEl) titleEl.textContent = `Photo ${activePerson + 1}`;
+    if (titleEl) titleEl.textContent = `Upload or Drop Photo (${activePerson + 1})`;
   } else {
     drawCropForPerson(activePerson);
   }
@@ -94,7 +92,6 @@ function syncPersonUI() {
   updateZoomUI();
 }
 
-// Mode switch: 6/Row (1-5) | 3+3 (2) | 2+2+2 (3)
 document.querySelectorAll('#ppModeGroup .pill-btn').forEach(btn => {
   btn.addEventListener('click', () => {
     personMode = parseInt(btn.dataset.ppmode, 10);
@@ -109,7 +106,6 @@ document.querySelectorAll('#ppModeGroup .pill-btn').forEach(btn => {
   });
 });
 
-// Person number tabs (1..5)
 for (let i = 0; i < 5; i++) {
   const tab = document.getElementById('ppPersonTab' + i);
   if (tab) {
@@ -120,12 +116,18 @@ for (let i = 0; i < 5; i++) {
   }
 }
 
-// Clear active person photo
-if (clearSlotBtn) {
-  clearSlotBtn.addEventListener('click', () => {
-    persons[activePerson] = createPersonSlot();
+// Clear ALL uploaded photos across all slots
+if (clearAllBtn) {
+  clearAllBtn.addEventListener('click', () => {
+    for (let i = 0; i < 5; i++) {
+      persons[i] = createPersonSlot();
+    }
+    activePerson = 0;
+    selectedRows = 1;
+    syncRowButtons();
     syncPersonUI();
     generateA4Preview();
+    if (window.showToast) window.showToast('All passport photos cleared');
   });
 }
 
@@ -224,7 +226,7 @@ document.getElementById('ppGuideBtn').addEventListener('click', () => faceGuide.
 document.getElementById('ppDownloadBtn').addEventListener('click', downloadA4);
 document.getElementById('ppPrintBtn').addEventListener('click', printA4);
 document.getElementById('ppAddMultiBtn').addEventListener('click', async () => {
-  if (!hasAnyPhotoLoaded()) return alert("Upload a photo first.");
+  if (!hasAnyPhotoLoaded()) return alert("Please upload a photo first!");
   const full = createFullA4Canvas();
   await window.addSheetCanvasToMultiPage(full, 'Passport');
   full.width = 0; full.height = 0;
@@ -400,13 +402,9 @@ function isMultiRowPersonActive() {
 }
 
 function getPersonIdxForCell(row, col) {
-  if (personMode === 2) return col < 3 ? 0 : 1; // 3 + 3
-  if (personMode === 3) return col < 2 ? 0 : (col < 4 ? 1 : 2); // 2 + 2 + 2
-
-  // 6 / Row mode:
-  // If only Person 1 is uploaded, repeat Person 1 across selected rows (6, 12, 18, 24, 30, 36).
-  // If multiple persons (2..5) are uploaded, Row 1=P1, Row 2=P2, Row 3=P3, Row 4=P4, Row 5=P5.
-  if (!isMultiRowPersonActive()) return 0;
+  if (personMode === 2) return col < 3 ? 0 : 1; // 2 Person (3 + 3)
+  if (personMode === 3) return col < 2 ? 0 : (col < 4 ? 1 : 2); // Multiperson (2 + 2 + 2)
+  if (!isMultiRowPersonActive()) return 0; // Person (6/Row)
   return row < 5 ? row : -1;
 }
 
@@ -437,7 +435,7 @@ function generateA4Preview() {
         a4PreviewCtx.font = 'bold 11px sans-serif';
         a4PreviewCtx.textAlign = 'center';
         a4PreviewCtx.textBaseline = 'middle';
-        a4PreviewCtx.fillText(`${pIdx + 1}`, x + photoW / 2, y + photoH / 2);
+        a4PreviewCtx.fillText(`P${pIdx + 1}`, x + photoW / 2, y + photoH / 2);
         a4PreviewCtx.restore();
       }
     }
@@ -479,7 +477,7 @@ function renderAll() {
 }
 
 function downloadA4() {
-  if (!hasAnyPhotoLoaded()) return alert("Upload a photo first.");
+  if (!hasAnyPhotoLoaded()) return alert("Please upload a photo first!");
   const fullA4 = createFullA4Canvas();
   const dataUrl = fullA4.toDataURL("image/jpeg", 0.96);
   fullA4.width = 0; fullA4.height = 0;
@@ -504,7 +502,7 @@ function downloadA4() {
 }
 
 function printA4() {
-  if (!hasAnyPhotoLoaded()) return alert("Upload a photo first.");
+  if (!hasAnyPhotoLoaded()) return alert("Please upload a photo first!");
   const fullA4 = createFullA4Canvas();
   const data = fullA4.toDataURL("image/jpeg", 0.96);
   fullA4.width = 0; fullA4.height = 0;
