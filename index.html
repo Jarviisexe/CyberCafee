@@ -6,6 +6,7 @@
   <title>DocStudio Pro — Dark SaaS Print & Document Suite</title>
   <link rel="stylesheet" href="css/style.css" />
   <link rel="stylesheet" href="css/chatbot.css" />
+  <link rel="stylesheet" href="css/extras.css" />
 </head>
 <body>
 
@@ -27,20 +28,20 @@
   </div>
 
   <nav class="top-nav" role="navigation">
-    <button class="nav-ai-btn" id="navAiBtn" type="button">✨ AI Chat</button>
     <button class="nav-link tab-btn active" data-tab="homeTab" onclick="switchTab('homeTab', this)">Home</button>
     <button class="nav-link" onclick="switchTab('homeTab'); document.getElementById('popularToolsSec').scrollIntoView({behavior:'smooth'});">Popular Tools</button>
-    <button class="nav-link" onclick="switchTab('homeTab'); document.getElementById('utilityToolsSec').scrollIntoView({behavior:'smooth'});">Utility Tools</button>
-    <button class="nav-link" onclick="switchTab('homeTab')">All Tools</button>
-    <span class="nav-pill">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-      300 DPI
-    </span>
+    <button class="nav-link" onclick="switchTab('vacancyTab')">Sarkari Jobs</button>
+    <button class="nav-ai-btn" id="navAiBtn" type="button">✨ AI Chat</button>
+    <button class="nav-admin-btn" id="navAdminBtn" type="button" onclick="switchTab('adminTab')">🛡️ Admin</button>
+    <button class="nav-auth-btn" id="navAuthBtn" type="button" onclick="onNavAuthClick()">👤 Login</button>
+    <span class="nav-pill">300 DPI</span>
   </nav>
 </header>
 
 <main class="container">
-  <!-- HOMEPAGE: BENTO CARD GRID ONLY -->
+  <div class="site-notice-bar" id="siteNoticeBar"></div>
+
+  <!-- HOMEPAGE: BENTO CARD GRID -->
   <section id="homeTab" class="tab-view active">
     <div class="bento-section" id="popularToolsSec">
       <h2 class="bento-title">Popular Tools</h2>
@@ -70,6 +71,24 @@
           <p>Create 1.2"×1.5" A4 passport sheets at 300 DPI — Person (1–5), 2 Person (3+3) &amp; Multiperson (2+2+2).</p>
         </div>
 
+        <div class="bento-card" onclick="switchTab('pdfSplitTab')">
+          <span class="bento-main-badge" style="background:linear-gradient(135deg,#06b6d4,#3b82f6);">NEW</span>
+          <div class="bento-icon">
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
+          </div>
+          <h3>PDF Split &amp; Merge</h3>
+          <p>Upload PDFs, delete or add pages, slide/drag pages up &amp; down, rotate &amp; export clean PDF.</p>
+        </div>
+
+        <div class="bento-card" onclick="switchTab('ocrTab')">
+          <span class="bento-main-badge" style="background:linear-gradient(135deg,#8b5cf6,#ec4899);">AI</span>
+          <div class="bento-icon">
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/></svg>
+          </div>
+          <h3>Gemini Smart OCR</h3>
+          <p>Extract Name, Father Name, DOB, Address &amp; ID numbers from any document photo with 1-click Copy.</p>
+        </div>
+
         <div class="bento-card" onclick="switchTab('multiTab')">
           <span class="bento-count-badge" id="pageCountBadge">0/50</span>
           <div class="bento-icon">
@@ -90,8 +109,17 @@
     </div>
 
     <div class="bento-section" id="utilityToolsSec">
-      <h2 class="bento-title">Utility &amp; Calculators</h2>
+      <h2 class="bento-title">Utility &amp; Sarkari Portals</h2>
       <div class="bento-grid">
+        <div class="bento-card" onclick="switchTab('vacancyTab')">
+          <span class="bento-main-badge" style="background:linear-gradient(135deg,#10b981,#059669);">LIVE</span>
+          <div class="bento-icon">
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>
+          </div>
+          <h3>Sarkari Jobs &amp; Portals</h3>
+          <p>Live Latest Govt Vacancies feed, Sarkari Result / SSC / UIDAI / PAN links &amp; Gemini Job Info.</p>
+        </div>
+
         <div class="bento-card" onclick="switchTab('ageTab')">
           <div class="bento-icon">
             <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01"/></svg>
@@ -375,14 +403,9 @@
 
         <div class="cp-bottom-controls">
           <div class="cp-mode-btns">
-            <button class="cp-toggle-btn active" id="cpBtnBox" onclick="toggleCpInteractMode('box')">
-              📐 Move &amp; Corner/Border Control
-            </button>
-            <button class="cp-toggle-btn" id="cpBtnInside" onclick="toggleCpInteractMode('inside')">
-              🖼️ Set Card Inside Box
-            </button>
+            <button class="cp-toggle-btn active" id="cpBtnBox" onclick="toggleCpInteractMode('box')">📐 Move &amp; Corner/Border Control</button>
+            <button class="cp-toggle-btn" id="cpBtnInside" onclick="toggleCpInteractMode('inside')">🖼️ Set Card Inside Box</button>
           </div>
-
           <div class="cp-inside-bar" id="cpInsideZoomBar" style="display:none;">
             <button class="pp-mini-btn" onclick="cpZoomInsideBy(-0.05)">−</button>
             <input type="range" id="cpInsideZoomSlider" min="0.7" max="2.5" step="0.01" value="1" oninput="onCpInsideZoomSlide()" />
@@ -390,7 +413,6 @@
             <span class="pp-zoom-val" id="cpInsideZoomVal">100%</span>
             <button class="mini-btn" style="flex:0; padding:5px 10px;" onclick="resetCpInsideFit()">↺ Reset</button>
           </div>
-
           <div class="cp-inside-bar" id="cpBoxOptionBar" style="display:flex; justify-content:space-between;">
             <label class="inline-check" style="margin:0;">
               <input type="checkbox" id="cpLockAspectCheck" /> Lock Card Ratio on corners
@@ -525,6 +547,183 @@
           <button class="btn-main btn-success" id="ppDownloadBtn">⬇ Download A4 JPG (300 DPI)</button>
           <button class="btn-main btn-primary" id="ppPrintBtn">🖨️ Direct Print A4</button>
           <button class="btn-main btn-purple" id="ppAddMultiBtn">➕ Add to Multi-Page</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- NEW TAB: GEMINI SMART OCR -->
+  <section id="ocrTab" class="tab-view">
+    <div class="ocr-grid">
+      <aside class="panel">
+        <div class="section-header">
+          <span class="step-title"><span class="step-num">01</span> Upload Document</span>
+          <button class="mini-btn danger" style="flex:0; padding:4px 10px;" onclick="clearOcr()">Clear</button>
+        </div>
+        <input type="file" id="ocrFileInput" accept="image/*" hidden />
+        <div class="drop-zone" id="ocrDropZone">
+          <div class="drop-icon">🔍</div>
+          <div class="drop-title">Upload Aadhaar / PAN / Marksheet</div>
+          <div class="drop-sub">Gemini AI extracts all fields automatically</div>
+        </div>
+        <img id="ocrPreviewImg" class="ocr-preview-img" alt="Document preview" />
+        <div class="action-bar mt-14">
+          <button class="btn-main btn-primary span-2" id="ocrExtractBtn" onclick="runOcrExtract()" disabled>🔍 Extract Details (Gemini OCR)</button>
+        </div>
+      </aside>
+
+      <div class="panel">
+        <div class="section-header">
+          <span class="step-title"><span class="step-num">02</span> Extracted Fields &amp; Text</span>
+          <span class="status-pill" id="ocrDocBadge" style="margin:0;">Ready</span>
+        </div>
+        <div class="ocr-fields-grid" id="ocrFieldsGrid">
+          <div class="empty-state">Upload any ID card, Marksheet, or Document photo to extract copyable text.</div>
+        </div>
+        <div class="section-header mt-14" style="margin-bottom:6px;">
+          <span class="control-label" style="margin:0;">Full Extracted Text</span>
+          <button class="mini-btn" style="flex:0; padding:5px 12px;" onclick="copyAllOcrText()">📋 Copy Full Text</button>
+        </div>
+        <textarea id="ocrRawBox" class="ocr-raw-box" placeholder="Full extracted document text will appear here..."></textarea>
+      </div>
+    </div>
+  </section>
+
+  <!-- NEW TAB: PDF SPLIT, MERGE & SLIDE REORDER -->
+  <section id="pdfSplitTab" class="tab-view">
+    <div class="panel">
+      <div class="multi-topbar">
+        <div>
+          <h2 class="panel-heading">PDF Split, Merge &amp; Slide Reorder</h2>
+          <p class="panel-sub">Upload PDFs or Images, drag/slide pages up &amp; down, delete unwanted pages, rotate, or add new pages.</p>
+        </div>
+        <div class="multi-actions">
+          <span class="status-pill" id="psCountBadge" style="margin:0;">0 Page(s)</span>
+          <button class="btn-inline btn-purple" onclick="psSelectAll(true)">☑ All</button>
+          <button class="btn-inline btn-dark" onclick="psSelectAll(false)">☐ None</button>
+          <button class="btn-inline btn-primary" onclick="psExportPdf(true)">✂️ Export Selected</button>
+          <button class="btn-inline btn-success" onclick="psExportPdf(false)">📄 Export Full PDF</button>
+          <button class="btn-inline btn-ghost-danger" onclick="psClearAll()">Clear</button>
+        </div>
+      </div>
+
+      <input type="file" id="psFileInput" accept=".pdf,application/pdf,image/*" multiple hidden />
+      <div class="drop-zone" id="psDropZone">
+        <div class="drop-icon">📑</div>
+        <div class="drop-title">➕ Add PDF(s) or Image Pages</div>
+        <div class="drop-sub">Password PDFs supported • Drag cards or use ◀ ▶ arrows to reorder pages</div>
+      </div>
+
+      <div class="pdf-pages-grid" id="psPagesGrid">
+        <div class="empty-state">No PDF pages loaded. Upload 1 or multiple PDFs/Images to Split, Merge, Delete, or Slide-Reorder!</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- NEW TAB: SARKARI JOBS & OFFICIAL PORTALS -->
+  <section id="vacancyTab" class="tab-view">
+    <div class="vacancy-layout">
+      <aside class="panel">
+        <div class="section-header">
+          <span class="step-title"><span class="step-num">01</span> Quick Sarkari Portals</span>
+        </div>
+        <div class="portal-chips-grid" id="vacPortalsGrid">
+          <div class="empty-state">Loading portals...</div>
+        </div>
+      </aside>
+
+      <div class="panel">
+        <div class="section-header">
+          <span class="step-title"><span class="step-num">02</span> Latest Govt Vacancies &amp; Forms</span>
+          <button class="mini-btn" style="flex:0; padding:5px 12px;" onclick="loadVacancies()">🔄 Refresh</button>
+        </div>
+        <div class="vacancy-list" id="vacListBox">
+          <div class="empty-state">Loading latest Sarkari vacancies...</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- NEW TAB: ADMIN CONTROL PANEL -->
+  <section id="adminTab" class="tab-view">
+    <div class="admin-kpi-grid">
+      <div class="admin-kpi"><span>Registered Users</span><strong id="admTotalUsers">0</strong></div>
+      <div class="admin-kpi"><span>Total Passport Photos</span><strong id="admTotalPhotos" style="color:#34d399;">0</strong></div>
+      <div class="admin-kpi"><span>Total Feature Uses</span><strong id="admTotalActions" style="color:#38bdf8;">0</strong></div>
+      <div class="admin-kpi"><span>Saved Portals/Links</span><strong id="admTotalLinks" style="color:#c084fc;">0</strong></div>
+    </div>
+
+    <div class="workspace">
+      <aside class="panel">
+        <div class="section-header">
+          <span class="step-title"><span class="step-num">01</span> Site Controls</span>
+          <button class="mini-btn" style="flex:0; padding:4px 10px;" onclick="loadAdminOverview()">🔄 Refresh</button>
+        </div>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="admRequireLoginCheck" />
+          Require Login to open Tools
+        </label>
+
+        <div class="control-group mt-14">
+          <span class="control-label">Top Notice Banner (Optional)</span>
+          <input type="text" id="admNoticeInput" class="text-input" placeholder="e.g. Aaj SSC GD ka form bhara ja raha hai!" />
+          <button class="btn-main btn-primary full-width mt-8" onclick="admSaveSettings()">Save Site Settings</button>
+        </div>
+
+        <div class="control-group mt-14">
+          <span class="step-title"><span class="step-num">02</span> Add Portal / Pinned Vacancy</span>
+          <input type="text" id="admLinkTitle" class="text-input mt-8" placeholder="Title (e.g. SSC GD 2026 Form)" />
+          <input type="url" id="admLinkUrl" class="text-input mt-8" placeholder="https://..." />
+          <div class="input-row mt-8">
+            <select id="admLinkCat" class="select-input">
+              <option value="portal">Quick Portal</option>
+              <option value="vacancy">Pinned Vacancy</option>
+            </select>
+            <input type="text" id="admLinkBadge" class="text-input" placeholder="Badge (e.g. NEW)" />
+          </div>
+          <button class="btn-main btn-success full-width mt-8" onclick="admAddLink()">➕ Add Link</button>
+          <div id="admLinksList" class="vacancy-list mt-10"></div>
+        </div>
+      </aside>
+
+      <div class="panel">
+        <div class="section-header">
+          <span class="step-title"><span class="step-num">03</span> Registered Users &amp; Feature Stats</span>
+        </div>
+        <div class="admin-table-wrap">
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th>User</th>
+                <th>Role</th>
+                <th>Status</th>
+                <th>Photos</th>
+                <th>Features Used</th>
+                <th>Last Active</th>
+                <th>Control</th>
+              </tr>
+            </thead>
+            <tbody id="admUsersBody"></tbody>
+          </table>
+        </div>
+
+        <div class="section-header mt-14">
+          <span class="step-title"><span class="step-num">04</span> Recent Activity Log</span>
+        </div>
+        <div class="admin-table-wrap">
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th>User</th>
+                <th>Feature</th>
+                <th>Action</th>
+                <th>Photos</th>
+                <th>Time</th>
+              </tr>
+            </thead>
+            <tbody id="admRecentBody"></tbody>
+          </table>
         </div>
       </div>
     </div>
@@ -771,51 +970,47 @@
       </div>
 
       <div class="age-cards-grid">
-        <div class="age-card">
-          <div class="age-card-icon">🎂</div>
-          <div class="age-card-label">Next Birthday</div>
-          <div class="age-card-val" id="ageNextBday">—</div>
-          <div class="age-card-sub" id="ageNextBdaySub">Waiting for DOB</div>
-        </div>
-
-        <div class="age-card">
-          <div class="age-card-icon">📅</div>
-          <div class="age-card-label">Born On Day</div>
-          <div class="age-card-val" id="ageBornDay">—</div>
-          <div class="age-card-sub">Day of the week</div>
-        </div>
-
-        <div class="age-card">
-          <div class="age-card-icon">🗓️</div>
-          <div class="age-card-label">Total Months</div>
-          <div class="age-card-val" id="ageTotalMonths">—</div>
-          <div class="age-card-sub">Completed months</div>
-        </div>
-
-        <div class="age-card">
-          <div class="age-card-icon">⏱️</div>
-          <div class="age-card-label">Total Weeks</div>
-          <div class="age-card-val" id="ageTotalWeeks">—</div>
-          <div class="age-card-sub">Full weeks lived</div>
-        </div>
-
-        <div class="age-card">
-          <div class="age-card-icon">☀️</div>
-          <div class="age-card-label">Total Days</div>
-          <div class="age-card-val" id="ageTotalDays">—</div>
-          <div class="age-card-sub">Exact days count</div>
-        </div>
-
-        <div class="age-card">
-          <div class="age-card-icon">⚡</div>
-          <div class="age-card-label">Total Hours</div>
-          <div class="age-card-val" id="ageTotalHours">—</div>
-          <div class="age-card-sub">Approx. hours</div>
-        </div>
+        <div class="age-card"><div class="age-card-icon">🎂</div><div class="age-card-label">Next Birthday</div><div class="age-card-val" id="ageNextBday">—</div><div class="age-card-sub" id="ageNextBdaySub">Waiting for DOB</div></div>
+        <div class="age-card"><div class="age-card-icon">📅</div><div class="age-card-label">Born On Day</div><div class="age-card-val" id="ageBornDay">—</div><div class="age-card-sub">Day of the week</div></div>
+        <div class="age-card"><div class="age-card-icon">🗓️</div><div class="age-card-label">Total Months</div><div class="age-card-val" id="ageTotalMonths">—</div><div class="age-card-sub">Completed months</div></div>
+        <div class="age-card"><div class="age-card-icon">⏱️</div><div class="age-card-label">Total Weeks</div><div class="age-card-val" id="ageTotalWeeks">—</div><div class="age-card-sub">Full weeks lived</div></div>
+        <div class="age-card"><div class="age-card-icon">☀️</div><div class="age-card-label">Total Days</div><div class="age-card-val" id="ageTotalDays">—</div><div class="age-card-sub">Exact days count</div></div>
+        <div class="age-card"><div class="age-card-icon">⚡</div><div class="age-card-label">Total Hours</div><div class="age-card-val" id="ageTotalHours">—</div><div class="age-card-sub">Approx. hours</div></div>
       </div>
     </div>
   </section>
 </main>
+
+<!-- Login / Register Modal -->
+<div class="modal-backdrop" id="authModal">
+  <div class="auth-modal-card">
+    <div class="modal-header">
+      <h3>👤 Account Access</h3>
+      <button class="btn-close" onclick="closeAuthModal()">✕</button>
+    </div>
+    <div class="auth-body">
+      <div class="pill-group">
+        <button class="pill-btn active" id="authModeLoginBtn" onclick="setAuthMode('login')">Login</button>
+        <button class="pill-btn" id="authModeRegBtn" onclick="setAuthMode('register')">Register</button>
+      </div>
+      <div id="authNameWrap" style="display:none;">
+        <label class="mini-label">Full Name</label>
+        <input type="text" id="authNameInput" class="text-input" placeholder="e.g. Ayush Kumar" />
+        <span style="font-size:0.7rem; color:#fde047;">Tip: Pehla registered account automatically Admin banega.</span>
+      </div>
+      <div>
+        <label class="mini-label">Email or Mobile Number</label>
+        <input type="text" id="authIdInput" class="text-input" placeholder="Email or 10-digit Mobile" />
+      </div>
+      <div>
+        <label class="mini-label">Password</label>
+        <input type="password" id="authPassInput" class="text-input" placeholder="Min 4 characters" onkeydown="if(event.key==='Enter') submitAuthForm()" />
+      </div>
+      <div id="authErrorMsg" class="pwd-error"></div>
+      <button class="btn-main btn-primary full-width" id="authSubmitBtn" onclick="submitAuthForm()">Login</button>
+    </div>
+  </div>
+</div>
 
 <!-- PDF Password Modal -->
 <div class="modal-backdrop" id="cpPwdModal">
@@ -842,7 +1037,7 @@
   </div>
 </div>
 
-<!-- Shared Zoomable Crop Modal with Magnifier -->
+<!-- Shared Zoomable Crop Modal -->
 <div class="modal-backdrop" id="cropModal">
   <div class="modal-card">
     <div class="modal-header">
@@ -886,5 +1081,8 @@
 <script src="js/core.js"></script>
 <script src="js/aadhaar.js"></script>
 <script src="js/chatbot.js"></script>
+<script src="js/ocr.js"></script>
+<script src="js/pdfsplit.js"></script>
+<script src="js/auth-admin.js"></script>
 </body>
 </html>
