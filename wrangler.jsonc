@@ -1,4 +1,3 @@
-
 {
   "name": "cybercafee",
   "main": "worker.js",
@@ -6,5 +5,12 @@
   "assets": {
     "directory": ".",
     "binding": "ASSETS"
-  }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "cybercafee-db",
+      "database_id": "1737f630-1d61-423f-ad47-c8b5be7fcf8e"
+    }
+  ]
 }
