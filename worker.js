@@ -1,1014 +1,741 @@
-(function () {
-  const html = `
-    <button class="ai-fab" id="aiFabBtn" title="Open Gemini AI Assistant">
-      <span>✨</span>
-      <span>AI Chat</span>
-    </button>
-
-    <aside class="ai-drawer" id="aiDrawer" aria-label="Gemini AI Assistant">
-      <div class="ai-header">
-        <div class="ai-title-wrap">
-          <div class="ai-logo-dot">✨</div>
-          <div>
-            <strong>DocStudio AI</strong>
-            <span>Autonomous Gemini • Full Control</span>
-          </div>
-        </div>
-        <div class="ai-head-actions">
-          <button class="ai-icon-btn" id="aiClearBtn" title="Clear Chat">🗑️</button>
-          <button class="ai-icon-btn" id="aiFullBtn" title="Full Screen">⛶</button>
-          <button class="ai-icon-btn" id="aiCloseBtn" title="Close">✕</button>
-        </div>
-      </div>
-
-      <div class="ai-messages" id="aiMessages">
-        <div class="ai-msg bot">Namaste! Main <b>DocStudio AI</b> hoon ✨
-Mujhe poora control mila hua hai — aap kuch bhi naturally bol sakte ho:
-• Photo bhej kar sirf "6" ya "12 white bg" likho
-• "Enhance + white background + passport"
-• "3+3 banao", "50kb pdf", "Aadhaar B&W print"
-• Ya koi bhi normal Gemini sawal pucho!</div>
-      </div>
-
-      <div class="ai-quick-prompts">
-        <button class="ai-quick-btn" data-prompt="Is photo ko HD enhance aur clean karo">✨ HD Enhance</button>
-        <button class="ai-quick-btn" data-prompt="Background remove karo">🪄 Remove BG</button>
-        <button class="ai-quick-btn" data-prompt="White background karke 6 passport photo banao">📸 White BG + 6</button>
-        <button class="ai-quick-btn" data-prompt="100KB mein compress karo">📐 100KB</button>
-      </div>
-
-      <div class="ai-footer">
-        <div class="ai-footer-inner">
-          <div class="ai-attach-preview" id="aiAttachPreview">
-            <img id="aiAttachThumb" alt="Attached" />
-            <span id="aiAttachName">image.jpg</span>
-            <button class="ai-icon-btn" id="aiAttachRemove" type="button">✕</button>
-          </div>
-          <div class="ai-input-row">
-            <input type="file" id="aiFileInput" accept="image/*" hidden />
-            <button class="ai-icon-btn" id="aiUploadBtn" type="button" title="Attach Photo" style="height:42px; padding:0 12px;">📎</button>
-            <textarea id="aiTextInput" class="ai-textarea" rows="1" placeholder="Type anything (e.g. '6', 'white bg', 'enhance')..."></textarea>
-            <button class="ai-send-btn" id="aiSendBtn" type="button">Send</button>
-          </div>
-        </div>
-      </div>
-    </aside>
-  `;
-
-  document.body.insertAdjacentHTML("beforeend", html);
-
-  const fabBtn = document.getElementById("aiFabBtn");
-  const navBtn = document.getElementById("navAiBtn");
-  const drawer = document.getElementById("aiDrawer");
-  const fullBtn = document.getElementById("aiFullBtn");
-  const closeBtn = document.getElementById("aiCloseBtn");
-  const clearBtn = document.getElementById("aiClearBtn");
-  const messagesEl = document.getElementById("aiMessages");
-  const fileInput = document.getElementById("aiFileInput");
-  const uploadBtn = document.getElementById("aiUploadBtn");
-  const textInput = document.getElementById("aiTextInput");
-  const sendBtn = document.getElementById("aiSendBtn");
-  const attachPreview = document.getElementById("aiAttachPreview");
-  const attachThumb = document.getElementById("aiAttachThumb");
-  const attachName = document.getElementById("aiAttachName");
-  const attachRemove = document.getElementById("aiAttachRemove");
-
-  let chatHistory = [];
-  let pendingImage = null;
-  let lastImageFile = null;
-  let isBusy = false;
-  let removeBgFn = null;
-
-  function openChat() {
-    drawer.classList.add("open");
-    fabBtn.classList.add("hidden");
-    setTimeout(() => textInput.focus(), 60);
-  }
-
-  function closeChat() {
-    drawer.classList.remove("open");
-    drawer.classList.remove("fullscreen");
-    fullBtn.textContent = "⛶";
-    fabBtn.classList.remove("hidden");
-  }
-
-  function toggleChat() {
-    if (drawer.classList.contains("open")) closeChat();
-    else openChat();
-  }
-
-  function toggleFullscreen() {
-    const isFull = drawer.classList.toggle("fullscreen");
-    fullBtn.textContent = isFull ? "🗗" : "⛶";
-    fullBtn.title = isFull ? "Side Panel" : "Full Screen";
-  }
-
-  fabBtn.addEventListener("click", openChat);
-  if (navBtn) navBtn.addEventListener("click", toggleChat);
-  closeBtn.addEventListener("click", closeChat);
-  fullBtn.addEventListener("click", toggleFullscreen);
-
-  clearBtn.addEventListener("click", () => {
-    chatHistory = [];
-    messagesEl.innerHTML = `<div class="ai-msg bot">Chat cleared. Koi naya sawal puchein ya photo upload karein ✨</div>`;
-  });
-
-  window.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && drawer.classList.contains("open")) {
-      if (drawer.classList.contains("fullscreen")) toggleFullscreen();
-      else closeChat();
-    }
-  });
-
-  document.querySelectorAll(".ai-quick-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      textInput.value = btn.dataset.prompt;
-      sendMessage();
-    });
-  });
-
-  uploadBtn.addEventListener("click", () => fileInput.click());
-  fileInput.addEventListener("change", (e) => {
-    if (e.target.files?.[0]) {
-      attachFile(e.target.files[0]);
-      fileInput.value = "";
-    }
-  });
-
-  attachRemove.addEventListener("click", clearAttachment);
-
-  textInput.addEventListener("paste", (e) => {
-    const items = (e.clipboardData || e.originalEvent?.clipboardData)?.items || [];
-    for (const item of items) {
-      if (item.type.startsWith("image/")) {
-        e.preventDefault();
-        attachFile(item.getAsFile());
-        break;
-      }
-    }
-  });
-
-  drawer.addEventListener("dragover", (e) => e.preventDefault());
-  drawer.addEventListener("drop", (e) => {
-    e.preventDefault();
-    const f = e.dataTransfer?.files?.[0];
-    if (f && f.type.startsWith("image/")) attachFile(f);
-  });
-
-  textInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      sendMessage();
-    }
-  });
-  sendBtn.addEventListener("click", sendMessage);
-
-  function getAppContext() {
-    const activeSec = document.querySelector(".tab-view.active");
-    return {
-      activeTab: activeSec ? activeSec.id : "homeTab",
-      hasChatImage: Boolean(lastImageFile || pendingImage),
-      passportLoadedCount: document.querySelectorAll("#ppPersonTabs .has-file").length,
-      aadhaarFront: document.getElementById("frontStatus")?.textContent || "Empty",
-      aadhaarBack: document.getElementById("backStatus")?.textContent || "Empty",
-      multiPageCount: document.getElementById("pageCountBadge")?.textContent || "0/50"
-    };
-  }
-
-  function packImageInMemory(file, maxDim = 1200) {
-    return new Promise((resolve, reject) => {
-      const url = URL.createObjectURL(file);
-      const img = new Image();
-      img.onload = () => {
-        URL.revokeObjectURL(url);
-        let w = img.width, h = img.height;
-        if (w > maxDim || h > maxDim) {
-          const r = Math.min(maxDim / w, maxDim / h);
-          w = Math.round(w * r);
-          h = Math.round(h * r);
+const TOOL_DECLARATIONS = [
+  {
+    name: "open_tool",
+    description: "Switch to a specific tool tab in DocStudio Pro.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        tab: {
+          type: "STRING",
+          enum: ["homeTab", "cardPrintTab", "aadhaarTab", "passportTab", "multiTab", "resizeTab", "ageTab", "ocrTab", "pdfSplitTab", "vacancyTab", "adminTab"]
         }
-        const c = document.createElement("canvas");
-        c.width = w; c.height = h;
-        c.getContext("2d").drawImage(img, 0, 0, w, h);
-        const dataUrl = c.toDataURL("image/jpeg", 0.92);
-        c.toBlob((blob) => {
-          const safeFile = new File([blob], file.name || "photo.jpg", { type: "image/jpeg" });
-          resolve({
-            file: safeFile,
-            dataUrl,
-            mimeType: "image/jpeg",
-            base64: dataUrl.split(",")[1]
-          });
-        }, "image/jpeg", 0.92);
-      };
-      img.onerror = reject;
-      img.src = url;
-    });
-  }
-
-  async function attachFile(file) {
-    if (!file || !file.type.startsWith("image/")) return;
-    const packed = await packImageInMemory(file, 1200);
-    pendingImage = packed;
-    lastImageFile = packed.file;
-    attachThumb.src = packed.dataUrl;
-    attachName.textContent = packed.file.name || "photo.jpg";
-    attachPreview.classList.add("show");
-  }
-
-  function clearAttachment() {
-    pendingImage = null;
-    attachPreview.classList.remove("show");
-    attachThumb.src = "";
-  }
-
-  function createProgressBubble(label, indeterminate = true) {
-    const div = document.createElement("div");
-    div.className = "ai-msg bot";
-    div.innerHTML = `
-      <div class="ai-proc-card">
-        <div class="ai-proc-top">
-          <div class="ai-proc-spin"></div>
-          <span class="ai-proc-label"></span>
-        </div>
-        <div class="ai-proc-track">
-          <div class="ai-proc-fill ${indeterminate ? "indeterminate" : ""}"></div>
-        </div>
-      </div>
-    `;
-    const labelEl = div.querySelector(".ai-proc-label");
-    const fillEl = div.querySelector(".ai-proc-fill");
-    labelEl.textContent = label;
-    messagesEl.appendChild(div);
-    messagesEl.scrollTop = messagesEl.scrollHeight;
-
-    return {
-      update(text, pct = null) {
-        labelEl.textContent = text;
-        if (pct !== null) {
-          fillEl.classList.remove("indeterminate");
-          fillEl.style.width = `${Math.max(4, Math.min(100, pct))}%`;
-        }
-        messagesEl.scrollTop = messagesEl.scrollHeight;
       },
-      remove() {
-        div.remove();
-      }
-    };
-  }
-
-  async function waitForGlobal(fnName, fallbackScript = null, timeoutMs = 5000) {
-    const start = Date.now();
-    let injected = false;
-    while (typeof window[fnName] !== "function") {
-      if (!injected && fallbackScript && Date.now() - start > 500) {
-        injected = true;
-        if (!document.querySelector(`script[src*="${fallbackScript}"]`)) {
-          const s = document.createElement("script");
-          s.type = "module";
-          s.src = fallbackScript;
-          document.body.appendChild(s);
-        }
-      }
-      if (Date.now() - start > timeoutMs) return false;
-      await new Promise((r) => setTimeout(r, 50));
+      required: ["tab"]
     }
-    return true;
-  }
-
-  function pushFileToInput(inputId, file) {
-    const input = document.getElementById(inputId);
-    if (!input || !file) return false;
-    const dt = new DataTransfer();
-    dt.items.add(file);
-    input.files = dt.files;
-    input.dispatchEvent(new Event("change", { bubbles: true }));
-    return true;
-  }
-
-  // ---------------- IMAGE EDITING ENGINES ----------------
-  function runChatRemoveBg(bgColor = "transparent") {
-    return new Promise(async (resolve) => {
-      if (!lastImageFile) {
-        return resolve({ ok: false, error: "No image attached in chat yet." });
+  },
+  {
+    name: "process_chat_photo",
+    description: "Edit or process the current photo in chat (enhance, remove background, change background color, crop, rotate, flip, sharpen, blur, B&W, compress to KB, convert to PDF, or paid AI generation).",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        operation: {
+          type: "STRING",
+          enum: ["enhance", "remove_bg", "bw", "bright", "contrast", "sharpen", "blur", "rotate90", "rotate180", "fliph", "flipv", "crop_passport", "crop_square", "compress_kb", "to_pdf", "ai_edit"]
+        },
+        bg_color: { type: "STRING" },
+        target_kb: { type: "INTEGER" },
+        prompt: { type: "STRING" }
+      },
+      required: ["operation"]
+    }
+  },
+  {
+    name: "setup_passport_sheet",
+    description: "Configure and populate the Passport Photo Studio A4 sheet (1.2x1.5 inch at 300 DPI).",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        mode: { type: "INTEGER", description: "1 = Person (6/row), 2 = 2 Person (3+3), 3 = Multiperson (2+2+2)" },
+        rows: { type: "INTEGER", description: "1 to 6 rows on A4" },
+        person_slot: { type: "INTEGER", description: "1 to 5" },
+        border: { type: "STRING", enum: ["black3", "black1", "double", "none"] },
+        tone: { type: "STRING", enum: ["none", "bright", "warm", "bw"] },
+        load_chat_photo: { type: "BOOLEAN" },
+        download_jpg: { type: "BOOLEAN" },
+        print_sheet: { type: "BOOLEAN" },
+        clear_all: { type: "BOOLEAN" }
       }
+    }
+  },
+  {
+    name: "setup_aadhaar_sheet",
+    description: "Control the Aadhaar (A4) Front & Back scan tool.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        target_side: { type: "STRING", enum: ["front", "back"] },
+        filter: { type: "STRING", enum: ["magic", "bw", "bright", "original"] },
+        size: { type: "STRING", enum: ["small", "medium", "large"] },
+        show_border: { type: "BOOLEAN" },
+        load_chat_photo: { type: "BOOLEAN" },
+        swap_sides: { type: "BOOLEAN" },
+        clear_all: { type: "BOOLEAN" },
+        export_type: { type: "STRING", enum: ["none", "pdf", "jpg", "print", "multipage"] }
+      }
+    }
+  },
+  {
+    name: "setup_card_print",
+    description: "Control the Card Print (PDF / Joint e-Aadhaar) A4 tool.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        card_count: { type: "INTEGER" },
+        card_mode: { type: "STRING", enum: ["joint", "single"] },
+        border_enabled: { type: "BOOLEAN" },
+        load_chat_photo: { type: "BOOLEAN" },
+        export_type: { type: "STRING", enum: ["none", "pdf", "jpg", "print", "multipage"] }
+      }
+    }
+  },
+  {
+    name: "resize_document",
+    description: "Open PDF/JPG Resize tool, load current chat photo, set target size & format & filename, compress it, and optionally download.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        target_size: { type: "NUMBER" },
+        unit: { type: "STRING", enum: ["KB", "MB"] },
+        format: { type: "STRING", enum: ["jpg", "pdf", "png"] },
+        filename: { type: "STRING" },
+        load_chat_photo: { type: "BOOLEAN" },
+        download: { type: "BOOLEAN" }
+      }
+    }
+  },
+  {
+    name: "manage_multipage",
+    description: "Add current chat photo or Aadhaar sheet to Multi-Page A4 builder, set filter, or export.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        load_chat_photo: { type: "BOOLEAN" },
+        add_aadhaar: { type: "BOOLEAN" },
+        filter: { type: "STRING", enum: ["magic", "bw", "bright", "original"] },
+        export_type: { type: "STRING", enum: ["none", "pdf", "jpg", "print"] },
+        clear_all: { type: "BOOLEAN" }
+      }
+    }
+  },
+  {
+    name: "calculate_age",
+    description: "Open Age Calculator and compute exact age from DOB.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        dob: { type: "STRING" },
+        target_date: { type: "STRING" }
+      },
+      required: ["dob"]
+    }
+  }
+];
 
-      const prog = createProgressBubble("🪄 AI Background Remover load ho raha hai...", false);
-      prog.update("🪄 AI Background Remover load ho raha hai...", 8);
+function buildSystemPrompt(appContext) {
+  const ctxLine = appContext ? `\nLive App Context: ${JSON.stringify(appContext)}` : "";
+  return `You are Gemini AI inside DocStudio Pro — you have FULL autonomous control over the website's tools via function calling, AND you are also a complete general-purpose AI assistant.
+
+Behavior Guidelines:
+1) Understand short Indian/Hinglish commands naturally from context:
+   - If user uploaded a photo (hasChatImage=true) and types "6" or "6 photo" -> setup_passport_sheet({ mode: 1, rows: 1, load_chat_photo: true }).
+   - "12" -> setup_passport_sheet({ mode: 1, rows: 2, load_chat_photo: true }).
+   - "3+3" or "2 person" -> setup_passport_sheet({ mode: 2, rows: 1, load_chat_photo: true }).
+   - "2+2+2" or "3 person" -> setup_passport_sheet({ mode: 3, rows: 1, load_chat_photo: true }).
+   - For "enhance", "clean", "HD", "clear", "Remini", ALWAYS call process_chat_photo with operation="enhance" (never ai_edit).
+2) Never pretend to perform a tool action in text without calling the tool function.
+3) For general questions (coding, GK, applications, job details, translation, etc.), answer thoroughly without calling tools.
+4) Match the user's language (Hinglish, Hindi, or English).${ctxLine}`;
+}
+
+// ---------------- D1 AUTO SCHEMA & CRYPTO AUTH ----------------
+let schemaReady = false;
+
+async function ensureSchema(db) {
+  if (schemaReady || !db) return;
+  await db.batch([
+    db.prepare(`CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      identifier TEXT UNIQUE NOT NULL,
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'user',
+      status TEXT NOT NULL DEFAULT 'active',
+      photos_count INTEGER NOT NULL DEFAULT 0,
+      last_active TEXT,
+      created_at TEXT NOT NULL
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS usage_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER,
+      user_label TEXT,
+      feature TEXT NOT NULL,
+      action TEXT NOT NULL,
+      photos_added INTEGER NOT NULL DEFAULT 0,
+      meta TEXT,
+      created_at TEXT NOT NULL
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS custom_links (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      url TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'portal',
+      badge TEXT DEFAULT '',
+      created_at TEXT NOT NULL
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    )`)
+  ]);
+
+  const linkCount = await db.prepare("SELECT COUNT(*) as c FROM custom_links").first();
+  if (!linkCount || linkCount.c === 0) {
+    const now = new Date().toISOString();
+    const defaults = [
+      ["Sarkari Result", "https://www.sarkariresult.com/", "portal", "JOBS"],
+      ["SSC Official", "https://ssc.gov.in/", "portal", "EXAM"],
+      ["UIDAI Aadhaar", "https://myaadhaar.uidai.gov.in/", "portal", "AADHAAR"],
+      ["PAN NSDL", "https://www.onlineservices.nsdl.com/paam/endUserRegisterContact.html", "portal", "PAN"],
+      ["Voter Portal", "https://voters.eci.gov.in/", "portal", "EPIC"],
+      ["DigiLocker", "https://www.digilocker.gov.in/", "portal", "DOCS"],
+      ["NCS Govt Jobs", "https://www.ncs.gov.in/", "portal", "GOVT"],
+      ["Parivahan DL", "https://parivahan.gov.in/", "portal", "DL/RC"]
+    ];
+    await db.batch(
+      defaults.map(([title, url, category, badge]) =>
+        db.prepare("INSERT INTO custom_links (title, url, category, badge, created_at) VALUES (?, ?, ?, ?, ?)").bind(title, url, category, badge, now)
+      )
+    );
+  }
+  schemaReady = true;
+}
+
+const toHex = (buf) => Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+const fromHex = (hex) => new Uint8Array((hex.match(/.{1,2}/g) || []).map((b) => parseInt(b, 16)));
+const b64u = (str) => btoa(unescape(encodeURIComponent(str))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const unb64u = (str) => decodeURIComponent(escape(atob(str.replace(/-/g, "+").replace(/_/g, "/"))));
+
+async function hashPassword(password) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations: 100000, hash: "SHA-256" }, key, 256);
+  return `${toHex(salt)}:${toHex(bits)}`;
+}
+
+async function verifyPassword(password, stored) {
+  const [saltHex, hashHex] = (stored || "").split(":");
+  if (!saltHex || !hashHex) return false;
+  const salt = fromHex(saltHex);
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations: 100000, hash: "SHA-256" }, key, 256);
+  const computed = toHex(bits);
+  if (computed.length !== hashHex.length) return false;
+  let diff = 0;
+  for (let i = 0; i < computed.length; i++) diff |= computed.charCodeAt(i) ^ hashHex.charCodeAt(i);
+  return diff === 0;
+}
+
+async function getHmacKey(env) {
+  const raw = `docstudio-jwt:${env.JWT_SECRET || env.GEMINI_API_KEY || "fallback-key"}`;
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw));
+  return crypto.subtle.importKey("raw", hash, { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+}
+
+async function signToken(payload, env) {
+  const data = b64u(JSON.stringify({ ...payload, exp: Date.now() + 30 * 86400000 }));
+  const key = await getHmacKey(env);
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(data));
+  const sigStr = btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return `${data}.${sigStr}`;
+}
+
+async function verifyToken(token, env) {
+  try {
+    const [data, sigStr] = (token || "").split(".");
+    if (!data || !sigStr) return null;
+    const key = await getHmacKey(env);
+    const sigBin = Uint8Array.from(atob(sigStr.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+    const ok = await crypto.subtle.verify("HMAC", key, sigBin, new TextEncoder().encode(data));
+    if (!ok) return null;
+    const payload = JSON.parse(unb64u(data));
+    if (!payload.exp || payload.exp < Date.now()) return null;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+async function getAuthUser(request, env) {
+  const auth = request.headers.get("Authorization") || "";
+  const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+  if (!token) return null;
+  const payload = await verifyToken(token, env);
+  if (!payload || !payload.uid || !env.DB) return null;
+  await ensureSchema(env.DB);
+  const user = await env.DB.prepare("SELECT id, name, identifier, role, status, photos_count, last_active, created_at FROM users WHERE id = ?").bind(payload.uid).first();
+  if (!user || user.status === "blocked") return null;
+  return user;
+}
+
+// ---------------- GEMINI CALLS ----------------
+async function callGeminiAgent(apiKey, contents, appContext) {
+  const models = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
+  let lastError = "Gemini request failed";
+
+  for (const model of models) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: buildSystemPrompt(appContext) }] },
+        tools: [{ functionDeclarations: TOOL_DECLARATIONS }],
+        contents
+      })
+    });
+
+    const data = await res.json().catch(() => ({}));
+    const candidateContent = data?.candidates?.[0]?.content;
+    if (res.ok && candidateContent?.parts) {
+      const functionCalls = [];
+      let text = "";
+      for (const part of candidateContent.parts) {
+        if (part.functionCall) functionCalls.push(part.functionCall);
+        else if (part.text) text += part.text;
+      }
+      return { ok: true, text: text.trim(), functionCalls, modelContent: candidateContent, model };
+    }
+
+    lastError = data?.error?.message || `HTTP ${res.status}`;
+    if (res.status !== 404 && res.status !== 503) break;
+  }
+  return { ok: false, error: lastError };
+}
+
+async function callGeminiOcr(apiKey, image) {
+  const prompt = `Extract ALL readable text and structured fields from this document/image accurately.
+Return ONLY valid JSON with these keys (use "" if not found):
+{
+  "doc_type": "e.g. Aadhaar Card / PAN Card / Marksheet / Voter ID / Document",
+  "name": "",
+  "father_or_husband_name": "",
+  "dob": "",
+  "gender": "",
+  "id_number": "",
+  "mobile": "",
+  "address": "",
+  "pincode": "",
+  "full_text": "complete extracted text line by line"
+}`;
+
+  const models = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
+  let lastError = "OCR failed";
+
+  for (const model of models) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify({
+        contents: [{
+          role: "user",
+          parts: [
+            { inlineData: { mimeType: image.mimeType, data: image.data } },
+            { text: prompt }
+          ]
+        }]
+      })
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.candidates?.[0]?.content?.parts) {
+      const raw = data.candidates[0].content.parts.map((p) => p.text || "").join("").trim();
+      const cleaned = raw.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
+      try {
+        return { ok: true, fields: JSON.parse(cleaned), raw };
+      } catch {
+        return { ok: true, fields: { doc_type: "Document", full_text: raw }, raw };
+      }
+    }
+    lastError = data?.error?.message || `HTTP ${res.status}`;
+    if (res.status !== 404 && res.status !== 503) break;
+  }
+  return { ok: false, error: lastError };
+}
+
+async function callGeminiImage(apiKey, prompt, image) {
+  const models = ["gemini-nano-banana-2.1", "gemini-3.1-flash-lite-image", "gemini-3.1-flash-image"];
+  let lastError = "Image generation failed";
+  let lastStatus = 500;
+  const parts = [];
+  if (image?.data && image?.mimeType) parts.push({ inlineData: { mimeType: image.mimeType, data: image.data } });
+  parts.push({ text: prompt });
+
+  for (const model of models) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts }],
+        generationConfig: { responseModalities: ["TEXT", "IMAGE"] }
+      })
+    });
+
+    const data = await res.json().catch(() => ({}));
+    lastStatus = res.status;
+    if (res.ok && data?.candidates?.[0]?.content?.parts) {
+      let outImage = null, outText = "";
+      for (const p of data.candidates[0].content.parts) {
+        if (p.inlineData?.data) outImage = { mimeType: p.inlineData.mimeType || "image/png", data: p.inlineData.data };
+        else if (p.text) outText += p.text;
+      }
+      if (outImage) return { ok: true, image: outImage, text: outText.trim(), model };
+    }
+    lastError = data?.error?.message || `HTTP ${res.status}`;
+    if (res.status === 429 || res.status === 403) return { ok: false, billingRequired: true, status: res.status, error: lastError };
+    if (res.status !== 404 && res.status !== 503) break;
+  }
+  return { ok: false, billingRequired: lastStatus === 429, error: lastError };
+}
+
+// ---------------- LIVE SARKARI VACANCY RSS PARSER ----------------
+let vacancyCache = { ts: 0, items: [] };
+
+async function fetchLiveVacancies() {
+  if (Date.now() - vacancyCache.ts < 15 * 60 * 1000 && vacancyCache.items.length) {
+    return vacancyCache.items;
+  }
+  try {
+    const rssUrl = "https://news.google.com/rss/search?q=Sarkari+Vacancy+OR+Govt+Job+Recruitment+Online+Form+India&hl=en-IN&gl=IN&ceid=IN:en";
+    const res = await fetch(rssUrl, { headers: { "User-Agent": "Mozilla/5.0" } });
+    if (!res.ok) return vacancyCache.items;
+    const xml = await res.text();
+    const items = [];
+    const itemRegex = /<item>([\s\S]*?)<\/item>/gi;
+    let m;
+    while ((m = itemRegex.exec(xml)) !== null && items.length < 24) {
+      const block = m[1];
+      const getTag = (tag) => {
+        const tm = block.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`, "i"));
+        return tm ? tm[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").trim() : "";
+      };
+      const title = getTag("title").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+      const link = getTag("link");
+      const pubDate = getTag("pubDate");
+      const source = getTag("source") || "Govt Job News";
+      if (title && link) {
+        items.push({
+          title,
+          url: link,
+          source,
+          date: pubDate ? pubDate.slice(0, 16) : "Latest"
+        });
+      }
+    }
+    if (items.length) vacancyCache = { ts: Date.now(), items };
+    return items;
+  } catch {
+    return vacancyCache.items;
+  }
+}
+
+async function logUsage(db, user, feature, action, photosAdded = 0, meta = "") {
+  if (!db) return;
+  try {
+    await ensureSchema(db);
+    const now = new Date().toISOString();
+    const uid = user ? user.id : null;
+    const ulabel = user ? `${user.name} (${user.identifier})` : "Guest";
+    await db.prepare(
+      "INSERT INTO usage_logs (user_id, user_label, feature, action, photos_added, meta, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+    ).bind(uid, ulabel, feature, action, photosAdded || 0, meta || "", now).run();
+
+    if (user) {
+      await db.prepare(
+        "UPDATE users SET photos_count = photos_count + ?, last_active = ? WHERE id = ?"
+      ).bind(photosAdded || 0, now, user.id).run();
+    }
+  } catch {}
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const path = url.pathname;
+
+    if (path.startsWith("/api/")) {
+      if (request.method === "OPTIONS") {
+        return new Response(null, {
+          status: 204,
+          headers: {
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type, Authorization"
+          }
+        });
+      }
 
       try {
-        if (!removeBgFn) {
-          const mod = await import("https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.7.0/+esm");
-          removeBgFn = mod.removeBackground || mod.default;
+        // ---- PUBLIC SETTINGS & LINKS ----
+        if (path === "/api/public/bootstrap" && request.method === "GET") {
+          if (!env.DB) return Response.json({ links: [], requireLogin: false, notice: "", user: null });
+          await ensureSchema(env.DB);
+          const links = await env.DB.prepare("SELECT id, title, url, category, badge FROM custom_links ORDER BY id DESC").all();
+          const reqLogin = await env.DB.prepare("SELECT value FROM settings WHERE key = 'require_login'").first();
+          const notice = await env.DB.prepare("SELECT value FROM settings WHERE key = 'notice_text'").first();
+          const user = await getAuthUser(request, env);
+          return Response.json({
+            links: links.results || [],
+            requireLogin: reqLogin?.value === "1",
+            notice: notice?.value || "",
+            user
+          });
         }
 
-        prog.update("🪄 Background remove ho raha hai... 15%", 15);
-        const blob = await removeBgFn(lastImageFile, {
-          model: "isnet_fp16",
-          output: { format: "image/png", type: "foreground" },
-          progress: (key, current, total) => {
-            if (total > 0) {
-              const pct = Math.min(98, Math.max(10, Math.round((current / total) * 100)));
-              const msg = key.includes("fetch")
-                ? `📥 AI Model Download (${pct}%) — One-time...`
-                : `🪄 Background removing... ${pct}%`;
-              prog.update(msg, pct);
+        // ---- LIVE VACANCY FEED ----
+        if (path === "/api/vacancies" && request.method === "GET") {
+          const live = await fetchLiveVacancies();
+          let pinned = [];
+          let portals = [];
+          if (env.DB) {
+            await ensureSchema(env.DB);
+            const allLinks = await env.DB.prepare("SELECT id, title, url, category, badge FROM custom_links ORDER BY id DESC").all();
+            const rows = allLinks.results || [];
+            pinned = rows.filter((r) => r.category === "vacancy");
+            portals = rows.filter((r) => r.category !== "vacancy");
+          }
+          return Response.json({ live, pinned, portals });
+        }
+
+        // ---- AUTH: REGISTER ----
+        if (path === "/api/auth/register" && request.method === "POST") {
+          if (!env.DB) return Response.json({ error: "Database not bound" }, { status: 500 });
+          await ensureSchema(env.DB);
+          const body = await request.json();
+          const name = (body.name || "").trim();
+          const identifier = (body.identifier || "").trim().toLowerCase();
+          const password = (body.password || "").toString();
+
+          if (!name || !identifier || password.length < 4) {
+            return Response.json({ error: "Name, Email/Mobile aur kam se kam 4-digit Password daalein." }, { status: 400 });
+          }
+
+          const existing = await env.DB.prepare("SELECT id FROM users WHERE identifier = ?").bind(identifier).first();
+          if (existing) {
+            return Response.json({ error: "Ye Email / Mobile pehle se registered hai. Login karein." }, { status: 409 });
+          }
+
+          const countRow = await env.DB.prepare("SELECT COUNT(*) as c FROM users").first();
+          const role = !countRow || countRow.c === 0 ? "admin" : "user";
+          const pwHash = await hashPassword(password);
+          const now = new Date().toISOString();
+
+          const res = await env.DB.prepare(
+            "INSERT INTO users (name, identifier, password_hash, role, status, photos_count, last_active, created_at) VALUES (?, ?, ?, ?, 'active', 0, ?, ?)"
+          ).bind(name, identifier, pwHash, role, now, now).run();
+
+          const uid = res.meta?.last_row_id;
+          const user = await env.DB.prepare("SELECT id, name, identifier, role, status, photos_count, created_at FROM users WHERE id = ?").bind(uid).first();
+          const token = await signToken({ uid: user.id, role: user.role }, env);
+          return Response.json({ ok: true, token, user });
+        }
+
+        // ---- AUTH: LOGIN ----
+        if (path === "/api/auth/login" && request.method === "POST") {
+          if (!env.DB) return Response.json({ error: "Database not bound" }, { status: 500 });
+          await ensureSchema(env.DB);
+          const body = await request.json();
+          const identifier = (body.identifier || "").trim().toLowerCase();
+          const password = (body.password || "").toString();
+
+          const userRow = await env.DB.prepare("SELECT * FROM users WHERE identifier = ?").bind(identifier).first();
+          if (!userRow) return Response.json({ error: "Account nahi mila. Pehle Register karein." }, { status: 401 });
+          if (userRow.status === "blocked") return Response.json({ error: "Aapka account Admin ne block kiya hua hai." }, { status: 403 });
+
+          const valid = await verifyPassword(password, userRow.password_hash);
+          if (!valid) return Response.json({ error: "Galat Password!" }, { status: 401 });
+
+          const now = new Date().toISOString();
+          await env.DB.prepare("UPDATE users SET last_active = ? WHERE id = ?").bind(now, userRow.id).run();
+          const token = await signToken({ uid: userRow.id, role: userRow.role }, env);
+
+          return Response.json({
+            ok: true,
+            token,
+            user: {
+              id: userRow.id,
+              name: userRow.name,
+              identifier: userRow.identifier,
+              role: userRow.role,
+              status: userRow.status,
+              photos_count: userRow.photos_count
+            }
+          });
+        }
+
+        // ---- TRACK USAGE ----
+        if (path === "/api/track" && request.method === "POST") {
+          if (!env.DB) return Response.json({ ok: true });
+          const user = await getAuthUser(request, env);
+          const body = await request.json().catch(() => ({}));
+          await logUsage(
+            env.DB,
+            user,
+            String(body.feature || "unknown").slice(0, 40),
+            String(body.action || "use").slice(0, 40),
+            Math.max(0, parseInt(body.photos || 0, 10) || 0),
+            String(body.meta || "").slice(0, 120)
+          );
+          return Response.json({ ok: true });
+        }
+
+        // ---- ADMIN ROUTES ----
+        if (path.startsWith("/api/admin/")) {
+          const adminUser = await getAuthUser(request, env);
+          if (!adminUser || adminUser.role !== "admin") {
+            return Response.json({ error: "Admin access required" }, { status: 403 });
+          }
+          await ensureSchema(env.DB);
+
+          if (path === "/api/admin/overview" && request.method === "GET") {
+            const usersRes = await env.DB.prepare("SELECT id, name, identifier, role, status, photos_count, last_active, created_at FROM users ORDER BY id DESC").all();
+            const featureRes = await env.DB.prepare(
+              "SELECT user_id, feature, COUNT(*) as uses, SUM(photos_added) as photos FROM usage_logs GROUP BY user_id, feature"
+            ).all();
+            const totals = await env.DB.prepare(
+              "SELECT COUNT(*) as total_actions, COALESCE(SUM(photos_added), 0) as total_photos FROM usage_logs"
+            ).first();
+            const recent = await env.DB.prepare(
+              "SELECT id, user_label, feature, action, photos_added, meta, created_at FROM usage_logs ORDER BY id DESC LIMIT 40"
+            ).all();
+            const links = await env.DB.prepare("SELECT id, title, url, category, badge FROM custom_links ORDER BY id DESC").all();
+            const reqLogin = await env.DB.prepare("SELECT value FROM settings WHERE key = 'require_login'").first();
+            const notice = await env.DB.prepare("SELECT value FROM settings WHERE key = 'notice_text'").first();
+
+            return Response.json({
+              users: usersRes.results || [],
+              featureStats: featureRes.results || [],
+              totals: totals || { total_actions: 0, total_photos: 0 },
+              recent: recent.results || [],
+              links: links.results || [],
+              requireLogin: reqLogin?.value === "1",
+              notice: notice?.value || ""
+            });
+          }
+
+          if (path === "/api/admin/user-action" && request.method === "POST") {
+            const body = await request.json();
+            const targetId = parseInt(body.userId, 10);
+            if (!targetId) return Response.json({ error: "Invalid userId" }, { status: 400 });
+            if (targetId === adminUser.id && (body.action === "block" || body.action === "delete")) {
+              return Response.json({ error: "Khud ko block/delete nahi kar sakte." }, { status: 400 });
+            }
+            if (body.action === "block") {
+              await env.DB.prepare("UPDATE users SET status = 'blocked' WHERE id = ?").bind(targetId).run();
+            } else if (body.action === "unblock") {
+              await env.DB.prepare("UPDATE users SET status = 'active' WHERE id = ?").bind(targetId).run();
+            } else if (body.action === "make_admin") {
+              await env.DB.prepare("UPDATE users SET role = 'admin' WHERE id = ?").bind(targetId).run();
+            } else if (body.action === "delete") {
+              await env.DB.prepare("DELETE FROM users WHERE id = ?").bind(targetId).run();
+            }
+            return Response.json({ ok: true });
+          }
+
+          if (path === "/api/admin/settings" && request.method === "POST") {
+            const body = await request.json();
+            if (typeof body.requireLogin === "boolean") {
+              await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('require_login', ?)").bind(body.requireLogin ? "1" : "0").run();
+            }
+            if (typeof body.notice === "string") {
+              await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('notice_text', ?)").bind(body.notice.trim()).run();
+            }
+            return Response.json({ ok: true });
+          }
+
+          if (path === "/api/admin/links" && request.method === "POST") {
+            const body = await request.json();
+            const title = (body.title || "").trim();
+            const linkUrl = (body.url || "").trim();
+            const category = body.category === "vacancy" ? "vacancy" : "portal";
+            const badge = (body.badge || "").trim().slice(0, 12);
+            if (!title || !linkUrl.startsWith("http")) {
+              return Response.json({ error: "Valid Title aur https:// URL daalein." }, { status: 400 });
+            }
+            await env.DB.prepare(
+              "INSERT INTO custom_links (title, url, category, badge, created_at) VALUES (?, ?, ?, ?, ?)"
+            ).bind(title, linkUrl, category, badge, new Date().toISOString()).run();
+            return Response.json({ ok: true });
+          }
+
+          if (path === "/api/admin/links" && request.method === "DELETE") {
+            const id = parseInt(url.searchParams.get("id") || "0", 10);
+            if (id) await env.DB.prepare("DELETE FROM custom_links WHERE id = ?").bind(id).run();
+            return Response.json({ ok: true });
+          }
+        }
+
+        // ---- GEMINI OCR ----
+        if (path === "/api/ocr" && request.method === "POST") {
+          if (!env.GEMINI_API_KEY) return Response.json({ error: "GEMINI_API_KEY missing" }, { status: 500 });
+          const body = await request.json();
+          if (!body.image?.data) return Response.json({ error: "Image required" }, { status: 400 });
+          const ocrRes = await callGeminiOcr(env.GEMINI_API_KEY, body.image);
+          if (!ocrRes.ok) return Response.json({ error: ocrRes.error }, { status: 502 });
+          const user = await getAuthUser(request, env);
+          await logUsage(env.DB, user, "ocr", "extract", 0, ocrRes.fields?.doc_type || "");
+          return Response.json(ocrRes);
+        }
+
+        // ---- GEMINI CHAT & IMAGE EDIT ----
+        if (path === "/api/chat" || path === "/api/image-edit") {
+          if (request.method !== "POST") return Response.json({ error: "Method not allowed" }, { status: 405 });
+          if (!env.GEMINI_API_KEY) return Response.json({ error: "GEMINI_API_KEY missing" }, { status: 500 });
+
+          const body = await request.json();
+          const user = await getAuthUser(request, env);
+
+          if (path === "/api/image-edit") {
+            const prompt = (body.prompt || "").toString().trim();
+            if (!prompt) return Response.json({ error: "Prompt required" }, { status: 400 });
+            const imgRes = await callGeminiImage(env.GEMINI_API_KEY, prompt, body.image || null);
+            if (!imgRes.ok) return Response.json(imgRes, { status: imgRes.billingRequired ? 200 : 502 });
+            return Response.json(imgRes);
+          }
+
+          if (Array.isArray(body.agentContents) && body.agentContents.length) {
+            const result = await callGeminiAgent(env.GEMINI_API_KEY, body.agentContents, body.appContext || null);
+            if (!result.ok) return Response.json({ error: result.error }, { status: 502 });
+            return Response.json(result);
+          }
+
+          const history = Array.isArray(body.history) ? body.history.slice(-10) : [];
+          const message = (body.message || "").toString().trim();
+          const image = body.image || null;
+          if (!message && !image) return Response.json({ error: "Message or image required" }, { status: 400 });
+
+          const contents = [];
+          for (const h of history) {
+            if (h && (h.role === "user" || h.role === "model") && h.text) {
+              contents.push({ role: h.role, parts: [{ text: String(h.text).slice(0, 4000) }] });
             }
           }
-        });
 
-        prog.update("✨ Final photo tayyar ho rahi hai...", 99);
-        const fgUrl = URL.createObjectURL(blob);
-        const img = new Image();
-        img.onload = () => {
-          URL.revokeObjectURL(fgUrl);
-          const c = document.createElement("canvas");
-          c.width = img.width;
-          c.height = img.height;
-          const ctx = c.getContext("2d");
+          const userParts = [];
+          if (image?.data && image?.mimeType) userParts.push({ inlineData: { mimeType: image.mimeType, data: image.data } });
+          userParts.push({ text: message || "Analyze this image and help me." });
 
-          const isTransparent = !bgColor || bgColor === "transparent";
-          if (!isTransparent) {
-            ctx.fillStyle = bgColor;
-            ctx.fillRect(0, 0, c.width, c.height);
-          }
-          ctx.drawImage(img, 0, 0);
-
-          const mime = isTransparent ? "image/png" : "image/jpeg";
-          const ext = isTransparent ? "png" : "jpg";
-          c.toBlob((outBlob) => {
-            prog.remove();
-            const outFile = new File([outBlob], `bg-removed.${ext}`, { type: mime });
-            lastImageFile = outFile;
-            const label = isTransparent ? "✅ Background removed (Transparent PNG)" : `✅ Background changed (${bgColor})`;
-            appendBotMessage(label, URL.createObjectURL(outBlob), outFile);
-            resolve({ ok: true, bgColor, filename: outFile.name });
-          }, mime, 0.95);
-        };
-        img.onerror = () => { prog.remove(); resolve({ ok: false, error: "Image decode failed" }); };
-        img.src = fgUrl;
-      } catch (err) {
-        prog.remove();
-        resolve({ ok: false, error: err.message || "Background removal failed" });
-      }
-    });
-  }
-
-  function applyHdEnhanceCanvas(img) {
-    const maxDim = 1100;
-    let w = img.width, h = img.height;
-    if (w > maxDim || h > maxDim) {
-      const r = Math.min(maxDim / w, maxDim / h);
-      w = Math.round(w * r);
-      h = Math.round(h * r);
-    }
-
-    const c = document.createElement("canvas");
-    c.width = w;
-    c.height = h;
-    const ctx = c.getContext("2d", { willReadFrequently: true });
-    ctx.drawImage(img, 0, 0, w, h);
-
-    const imgData = ctx.getImageData(0, 0, w, h);
-    const data = imgData.data;
-    const src = new Uint8ClampedArray(data);
-
-    const hist = new Uint32Array(256);
-    const total = w * h;
-    for (let i = 0; i < src.length; i += 4) {
-      const lum = Math.min(255, Math.round(0.299 * src[i] + 0.587 * src[i + 1] + 0.114 * src[i + 2]));
-      hist[lum]++;
-    }
-
-    let low = 0, high = 255, acc = 0;
-    for (let i = 0; i < 256; i++) { acc += hist[i]; if (acc >= total * 0.015) { low = i; break; } }
-    acc = 0;
-    for (let i = 255; i >= 0; i--) { acc += hist[i]; if (acc >= total * 0.015) { high = i; break; } }
-
-    const gammaLUT = new Uint8Array(256);
-    const rangeLUT = new Float32Array(256);
-    for (let i = 0; i < 256; i++) {
-      gammaLUT[i] = Math.round(255 * Math.pow(i / 255, 0.88));
-      rangeLUT[i] = Math.exp(-(i * i) / (2 * 24 * 24));
-    }
-
-    if (high - low > 30) {
-      for (let i = 0; i < src.length; i += 4) {
-        src[i] = gammaLUT[src[i]];
-        src[i + 1] = gammaLUT[src[i + 1]];
-        src[i + 2] = gammaLUT[src[i + 2]];
-
-        const lum = 0.299 * src[i] + 0.587 * src[i + 1] + 0.114 * src[i + 2];
-        if (lum > 4) {
-          const stretched = Math.max(0, Math.min(255, ((lum - low) / (high - low)) * 242 + 6));
-          const ratio = 1 + ((stretched / lum) - 1) * 0.42;
-          src[i] = Math.min(255, src[i] * ratio);
-          src[i + 1] = Math.min(255, src[i + 1] * ratio);
-          src[i + 2] = Math.min(255, src[i + 2] * ratio);
-        }
-      }
-    }
-
-    const offsets = [-w * 4 - 4, -w * 4, -w * 4 + 4, -4, 0, 4, w * 4 - 4, w * 4, w * 4 + 4];
-    const spatialW = [1, 2, 1, 2, 4, 2, 1, 2, 1];
-
-    for (let y = 1; y < h - 1; y++) {
-      for (let x = 1; x < w - 1; x++) {
-        const idx = (y * w + x) * 4;
-        const cR = src[idx], cG = src[idx + 1], cB = src[idx + 2];
-
-        let sumR = 0, sumG = 0, sumB = 0, wSum = 0;
-        let blurR = 0, blurG = 0, blurB = 0;
-
-        for (let k = 0; k < 9; k++) {
-          const nIdx = idx + offsets[k];
-          const nR = src[nIdx], nG = src[nIdx + 1], nB = src[nIdx + 2];
-          const sw = spatialW[k];
-
-          blurR += nR * sw; blurG += nG * sw; blurB += nB * sw;
-          const diff = Math.min(255, Math.round((Math.abs(cR - nR) + Math.abs(cG - nG) + Math.abs(cB - nB)) / 3));
-          const bw = sw * rangeLUT[diff];
-          sumR += nR * bw; sumG += nG * bw; sumB += nB * bw;
-          wSum += bw;
-        }
-
-        const baseR = cR + (sumR / wSum - cR) * 0.55;
-        const baseG = cG + (sumG / wSum - cG) * 0.55;
-        const baseB = cB + (sumB / wSum - cB) * 0.55;
-
-        let outR = baseR + (cR - blurR / 16) * 0.85;
-        let outG = baseG + (cG - blurG / 16) * 0.85;
-        let outB = baseB + (cB - blurB / 16) * 0.85;
-
-        const avg = (outR + outG + outB) / 3;
-        outR = avg + (outR - avg) * 1.1;
-        outG = avg + (outG - avg) * 1.1;
-        outB = avg + (outB - avg) * 1.1;
-
-        data[idx] = Math.max(0, Math.min(255, outR));
-        data[idx + 1] = Math.max(0, Math.min(255, outG));
-        data[idx + 2] = Math.max(0, Math.min(255, outB));
-      }
-    }
-
-    ctx.putImageData(imgData, 0, 0);
-    return c;
-  }
-
-  async function runGeminiAiImageEdit(prompt) {
-    const prog = createProgressBubble("🎨 Gemini AI Image Engine chal raha hai...", true);
-    try {
-      let packed = null;
-      if (lastImageFile) packed = await packImageInMemory(lastImageFile, 1024);
-
-      const res = await fetch("/api/image-edit", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          prompt,
-          image: packed ? { mimeType: packed.mimeType, data: packed.base64 } : null
-        })
-      });
-
-      const data = await res.json();
-      prog.remove();
-
-      if (!data.ok || !data.image) {
-        return {
-          ok: false,
-          billingRequired: Boolean(data.billingRequired),
-          error: data.billingRequired
-            ? "Google Gemini Free Tier does not include Nano Banana image generation (billing required on Google AI Studio)."
-            : (data.error || "AI image edit failed")
-        };
-      }
-
-      const bin = atob(data.image.data);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      const outBlob = new Blob([bytes], { type: data.image.mimeType || "image/png" });
-      const outFile = new File([outBlob], "gemini-edit.png", { type: outBlob.type });
-      lastImageFile = outFile;
-      appendBotMessage(data.text || "✨ AI Photo ready!", URL.createObjectURL(outBlob), outFile);
-      return { ok: true };
-    } catch (err) {
-      prog.remove();
-      return { ok: false, error: err.message };
-    }
-  }
-
-  function applyChatImageEdit(operation, targetKb = 100) {
-    return new Promise((resolve) => {
-      if (!lastImageFile) return resolve({ ok: false, error: "No image attached in chat yet." });
-
-      const prog = createProgressBubble(
-        operation === "enhance" ? "✨ HD Enhance & Clean ho raha hai..." : `🎨 Editing photo (${operation})...`,
-        true
-      );
-      const url = URL.createObjectURL(lastImageFile);
-      const img = new Image();
-      img.onload = async () => {
-        URL.revokeObjectURL(url);
-
-        if (operation === "to_pdf") {
-          if (!window.jspdf?.jsPDF) {
-            prog.remove();
-            return resolve({ ok: false, error: "PDF library still loading, try again." });
-          }
-          const { jsPDF } = window.jspdf;
-          const orient = img.width > img.height ? "l" : "p";
-          const pdf = new jsPDF({ orientation: orient, unit: "mm", format: "a4" });
-          const pageW = orient === "l" ? 297 : 210;
-          const pageH = orient === "l" ? 210 : 297;
-          const margin = 10;
-          const s = Math.min((pageW - margin * 2) / img.width, (pageH - margin * 2) / img.height);
-          const w = img.width * s, h = img.height * s;
-          const c = document.createElement("canvas");
-          c.width = img.width; c.height = img.height;
-          c.getContext("2d").drawImage(img, 0, 0);
-          pdf.addImage(c.toDataURL("image/jpeg", 0.92), "JPEG", (pageW - w) / 2, (pageH - h) / 2, w, h);
-          pdf.save(`photo-${Date.now()}.pdf`);
-          prog.remove();
-          return resolve({ ok: true, message: "PDF downloaded." });
-        }
-
-        if (operation === "compress_kb") {
-          const kb = Math.max(10, Number(targetKb) || 100);
-          const targetBytes = kb * 1024;
-          let scale = 1.0, bestBlob = null;
-          for (let pass = 0; pass < 7; pass++) {
-            const c = document.createElement("canvas");
-            c.width = Math.max(60, Math.round(img.width * scale));
-            c.height = Math.max(60, Math.round(img.height * scale));
-            const ctx = c.getContext("2d");
-            ctx.fillStyle = "#ffffff";
-            ctx.fillRect(0, 0, c.width, c.height);
-            ctx.drawImage(img, 0, 0, c.width, c.height);
-            let lo = 0.15, hi = 0.94, hit = false;
-            for (let i = 0; i < 7; i++) {
-              const mid = (lo + hi) / 2;
-              const b = await new Promise((r) => c.toBlob(r, "image/jpeg", mid));
-              if (b.size <= targetBytes) { bestBlob = b; lo = mid; hit = true; }
-              else hi = mid;
-            }
-            if (hit) break;
-            scale *= 0.72;
-          }
-          prog.remove();
-          if (bestBlob) {
-            const outFile = new File([bestBlob], `compressed-${kb}kb.jpg`, { type: "image/jpeg" });
-            lastImageFile = outFile;
-            const kbSize = (bestBlob.size / 1024).toFixed(1);
-            appendBotMessage(`✅ Compressed to ${kbSize} KB!`, URL.createObjectURL(bestBlob), outFile);
-            return resolve({ ok: true, size_kb: kbSize });
-          }
-          return resolve({ ok: false, error: "Could not compress" });
-        }
-
-        let outCanvas;
-        if (operation === "enhance") {
-          outCanvas = applyHdEnhanceCanvas(img);
-        } else {
-          outCanvas = document.createElement("canvas");
-          const ctx = outCanvas.getContext("2d");
-          if (operation === "rotate90" || operation === "rotate180") {
-            const deg = operation === "rotate180" ? 180 : 90;
-            outCanvas.width = deg === 90 ? img.height : img.width;
-            outCanvas.height = deg === 90 ? img.width : img.height;
-            ctx.translate(outCanvas.width / 2, outCanvas.height / 2);
-            ctx.rotate((deg * Math.PI) / 180);
-            ctx.drawImage(img, -img.width / 2, -img.height / 2);
-          } else if (operation === "fliph" || operation === "flipv") {
-            outCanvas.width = img.width; outCanvas.height = img.height;
-            ctx.translate(operation === "fliph" ? outCanvas.width : 0, operation === "flipv" ? outCanvas.height : 0);
-            ctx.scale(operation === "fliph" ? -1 : 1, operation === "flipv" ? -1 : 1);
-            ctx.drawImage(img, 0, 0);
-          } else if (operation === "crop_passport" || operation === "crop_square") {
-            const tw = 720, th = operation === "crop_square" ? 720 : 900;
-            outCanvas.width = tw; outCanvas.height = th;
-            const scale = Math.max(tw / img.width, th / img.height);
-            const dw = img.width * scale, dh = img.height * scale;
-            ctx.drawImage(img, (tw - dw) / 2, (th - dh) / 2, dw, dh);
-          } else if (operation === "sharpen") {
-            outCanvas.width = img.width; outCanvas.height = img.height;
-            ctx.drawImage(img, 0, 0);
-            const imgData = ctx.getImageData(0, 0, outCanvas.width, outCanvas.height);
-            const pix = imgData.data;
-            const copy = new Uint8ClampedArray(pix);
-            const w = outCanvas.width, h = outCanvas.height;
-            for (let y = 1; y < h - 1; y++) {
-              for (let x = 1; x < w - 1; x++) {
-                const i = (y * w + x) * 4;
-                for (let ch = 0; ch < 3; ch++) {
-                  const center = copy[i + ch];
-                  const avg = (copy[i - 4 + ch] + copy[i + 4 + ch] + copy[i - w * 4 + ch] + copy[i + w * 4 + ch]) * 0.25;
-                  pix[i + ch] = Math.max(0, Math.min(255, center + (center - avg) * 0.7));
-                }
-              }
-            }
-            ctx.putImageData(imgData, 0, 0);
+          if (contents.length && contents[contents.length - 1].role === "user") {
+            contents[contents.length - 1].parts.push(...userParts);
           } else {
-            outCanvas.width = img.width; outCanvas.height = img.height;
-            if (operation === "bw") ctx.filter = "grayscale(1) contrast(1.15)";
-            else if (operation === "bright") ctx.filter = "brightness(1.15) contrast(1.06)";
-            else if (operation === "contrast") ctx.filter = "contrast(1.28) saturate(1.12)";
-            else if (operation === "blur") ctx.filter = "blur(4px)";
-            ctx.drawImage(img, 0, 0);
+            contents.push({ role: "user", parts: userParts });
           }
+
+          const result = await callGeminiAgent(env.GEMINI_API_KEY, contents, body.appContext || null);
+          if (!result.ok) return Response.json({ error: result.error }, { status: 502 });
+
+          await logUsage(env.DB, user, "aichat", "prompt", 0, "");
+          return Response.json({ ...result, sentUserContent: { role: "user", parts: userParts } });
         }
 
-        outCanvas.toBlob((blob) => {
-          prog.remove();
-          const editedFile = new File([blob], `edited-${operation}.jpg`, { type: "image/jpeg" });
-          lastImageFile = editedFile;
-          const msg = operation === "enhance" ? "✨ HD Enhance & Clean ready!" : `✅ Edited (${operation}) ready!`;
-          appendBotMessage(msg, URL.createObjectURL(blob), editedFile);
-          resolve({ ok: true, operation });
-        }, "image/jpeg", 0.94);
-      };
-      img.onerror = () => { prog.remove(); resolve({ ok: false, error: "Image load failed" }); };
-      img.src = url;
-    });
+        return Response.json({ error: "Unknown API route" }, { status: 404 });
+      } catch (err) {
+        return Response.json({ error: err.message || "Server error" }, { status: 500 });
+      }
+    }
+
+    return env.ASSETS.fetch(request);
   }
-
-  // ---------------- NATIVE GEMINI FUNCTION EXECUTOR ----------------
-  async function executeToolCall(fnCall) {
-    const name = fnCall.name;
-    const args = fnCall.args || {};
-
-    if (name === "open_tool") {
-      if (args.tab && window.switchTab) {
-        window.switchTab(args.tab);
-        return { ok: true, opened: args.tab };
-      }
-      return { ok: false, error: "Invalid tab" };
-    }
-
-    if (name === "process_chat_photo") {
-      const op = args.operation;
-      if (op === "remove_bg") return await runChatRemoveBg(args.bg_color || "transparent");
-      if (op === "ai_edit") return await runGeminiAiImageEdit(args.prompt || "Enhance this photo");
-      return await applyChatImageEdit(op, args.target_kb);
-    }
-
-    if (name === "setup_passport_sheet") {
-      const prog = createProgressBubble("📸 Passport Studio set ho raha hai...", true);
-      window.switchTab("passportTab");
-      const ready = await waitForGlobal("handlePassportPaste", "js/passport.js");
-      if (!ready) {
-        prog.remove();
-        return { ok: false, error: "Passport module failed to load" };
-      }
-
-      if (args.clear_all) {
-        document.getElementById("ppClearAllBtn")?.click();
-      }
-      if ([1, 2, 3].includes(Number(args.mode))) {
-        document.querySelector(`#ppModeGroup [data-ppmode="${args.mode}"]`)?.click();
-      }
-      if (args.person_slot && args.person_slot >= 1 && args.person_slot <= 5) {
-        document.getElementById(`ppPersonTab${args.person_slot - 1}`)?.click();
-      }
-      if (args.rows) {
-        const r = Math.max(1, Math.min(6, Number(args.rows)));
-        document.querySelector(`#ppRowTemplates [data-rows="${r}"]`)?.click();
-      }
-      if (args.border) {
-        document.querySelector(`#ppBorderTemplates [data-border="${args.border}"]`)?.click();
-      }
-      if (args.tone) {
-        const map = {
-          none: "none",
-          bright: "brightness(1.06) contrast(1.05)",
-          warm: "saturate(1.12) sepia(0.08) brightness(1.03)",
-          bw: "grayscale(1) contrast(1.1)"
-        };
-        const f = map[args.tone] || "none";
-        document.querySelector(`#ppFilterTemplates [data-filter="${f}"]`)?.click();
-      }
-
-      if (args.load_chat_photo) {
-        if (!lastImageFile) {
-          prog.remove();
-          return { ok: false, error: "No image in chat to load into Passport Studio." };
-        }
-        window.handlePassportPaste(lastImageFile);
-        // Wait for async image decode in passport.js
-        const t0 = Date.now();
-        while (Date.now() - t0 < 2000) {
-          const emptyEl = document.getElementById("ppEmptyMsg");
-          if (emptyEl && emptyEl.style.display === "none") break;
-          await new Promise((r) => setTimeout(r, 50));
-        }
-        await new Promise((r) => setTimeout(r, 80));
-      }
-
-      if (args.download_jpg) document.getElementById("ppDownloadBtn")?.click();
-      if (args.print_sheet) document.getElementById("ppPrintBtn")?.click();
-
-      prog.remove();
-      if (drawer.classList.contains("fullscreen")) toggleFullscreen();
-      return { ok: true, message: "Passport Studio updated successfully." };
-    }
-
-    if (name === "setup_aadhaar_sheet") {
-      const prog = createProgressBubble("🪪 Aadhaar Sheet set ho rahi hai...", true);
-      window.switchTab("aadhaarTab");
-      await waitForGlobal("renderA4");
-
-      if (args.clear_all && window.clearAllAadhaar) window.clearAllAadhaar();
-      if (args.target_side && window.setNextTarget) window.setNextTarget(args.target_side);
-      if (args.load_chat_photo && lastImageFile) {
-        pushFileToInput("aadhaarFileInput", lastImageFile);
-        await new Promise((r) => setTimeout(r, 250));
-      }
-      if (args.swap_sides && window.swapAadhaarSides) window.swapAadhaarSides();
-      if (args.filter) document.querySelector(`#aadhaarTab [data-filter="${args.filter}"]`)?.click();
-      if (args.size) document.querySelector(`#aadhaarTab [data-size="${args.size}"]`)?.click();
-      if (typeof args.show_border === "boolean") {
-        const cb = document.getElementById("borderCheck");
-        if (cb) { cb.checked = args.show_border; window.renderA4?.(); }
-      }
-      if (args.export_type === "pdf") window.downloadAadhaarPDF?.();
-      else if (args.export_type === "jpg") window.downloadAadhaarJPG?.();
-      else if (args.export_type === "print") window.printAadhaar?.();
-      else if (args.export_type === "multipage") window.addAadhaarToMultiPage?.();
-
-      prog.remove();
-      if (drawer.classList.contains("fullscreen")) toggleFullscreen();
-      return { ok: true, message: "Aadhaar tool updated." };
-    }
-
-    if (name === "setup_card_print") {
-      const prog = createProgressBubble("💳 Card Print set ho raha hai...", true);
-      window.switchTab("cardPrintTab");
-      await waitForGlobal("renderCardPrintA4", "js/cardprint.js");
-
-      if (args.card_count) document.querySelector(`#cpCountGroup [data-cpcount="${args.card_count}"]`)?.click();
-      if (args.card_mode) document.querySelector(`#cpModeGroup [data-cpmode="${args.card_mode}"]`)?.click();
-      if (typeof args.border_enabled === "boolean") {
-        const cb = document.getElementById("cpBorderCheck");
-        if (cb) { cb.checked = args.border_enabled; window.renderCardPrintA4?.(); }
-      }
-      if (args.load_chat_photo && lastImageFile) {
-        pushFileToInput("cpFileInput", lastImageFile);
-        await new Promise((r) => setTimeout(r, 300));
-      }
-      if (args.export_type === "pdf") window.downloadCardPrintPDF?.();
-      else if (args.export_type === "jpg") window.downloadCardPrintJPG?.();
-      else if (args.export_type === "print") window.printCardPrintA4?.();
-      else if (args.export_type === "multipage") window.addCardPrintToMultiPage?.();
-
-      prog.remove();
-      if (drawer.classList.contains("fullscreen")) toggleFullscreen();
-      return { ok: true, message: "Card Print updated." };
-    }
-
-    if (name === "resize_document") {
-      const prog = createProgressBubble("📐 Resize Tool set ho raha hai...", true);
-      window.switchTab("resizeTab");
-      await waitForGlobal("processResizeFile", "js/resize.js");
-
-      if (args.target_size) {
-        const valEl = document.getElementById("targetSizeVal");
-        if (valEl) valEl.value = args.target_size;
-      }
-      if (args.unit) {
-        const unitEl = document.getElementById("targetSizeUnit");
-        if (unitEl) unitEl.value = args.unit;
-      }
-      if (args.format) {
-        const fmtEl = document.getElementById("resizeOutputFormat");
-        if (fmtEl) { fmtEl.value = args.format; window.onOutputFormatChange?.(); }
-      }
-      if (args.load_chat_photo && lastImageFile) {
-        if (typeof window.handleResizeUpload === "function") await window.handleResizeUpload(lastImageFile);
-        else pushFileToInput("resizeFileInput", lastImageFile);
-        await new Promise((r) => setTimeout(r, 300));
-      }
-      if (args.filename) {
-        const nameEl = document.getElementById("resizeFileNameInput");
-        if (nameEl) nameEl.value = args.filename;
-      }
-      if (window.processResizeFile) await window.processResizeFile();
-      if (args.download && window.downloadResizedFile) window.downloadResizedFile();
-
-      prog.remove();
-      if (drawer.classList.contains("fullscreen")) toggleFullscreen();
-      return {
-        ok: true,
-        newSize: document.getElementById("statNewSize")?.textContent || "Done"
-      };
-    }
-
-    if (name === "manage_multipage") {
-      window.switchTab("multiTab");
-      await waitForGlobal("renderMultiGrid", "js/multi.js");
-      if (args.clear_all) window.clearAllDocs?.();
-      if (args.load_chat_photo && lastImageFile) {
-        pushFileToInput("multiFileInput", lastImageFile);
-        await new Promise((r) => setTimeout(r, 300));
-      }
-      if (args.add_aadhaar) window.addAadhaarToMultiPage?.();
-      if (args.filter) document.querySelector(`#multiTab [data-mfilter="${args.filter}"]`)?.click();
-      if (args.export_type === "pdf") window.downloadMultiPDF?.();
-      else if (args.export_type === "jpg") window.downloadMultiJPGs?.();
-      else if (args.export_type === "print") window.printMultiPages?.();
-      return { ok: true, pages: document.getElementById("pageCountBadge")?.textContent };
-    }
-
-    if (name === "calculate_age") {
-      window.switchTab("ageTab");
-      await waitForGlobal("onManualDateInput", "js/age.js");
-      const dobEl = document.getElementById("ageDobText");
-      const tgtEl = document.getElementById("ageTargetText");
-      if (tgtEl && args.target_date) {
-        tgtEl.value = args.target_date;
-        window.onManualDateInput?.("target");
-      }
-      if (dobEl && args.dob) {
-        dobEl.value = args.dob;
-        window.onManualDateInput?.("dob");
-      }
-      return {
-        ok: true,
-        exactAge: document.getElementById("ageHeroValue")?.textContent || "Calculated"
-      };
-    }
-
-    return { ok: false, error: `Unknown function: ${name}` };
-  }
-
-  function addImageActionChips(container, fileRef, showDownload = false) {
-    const bar = document.createElement("div");
-    bar.className = "ai-img-actions";
-
-    const tools = [
-      ["✨ Enhance", () => applyChatImageEdit("enhance")],
-      ["🪄 Remove BG", () => runChatRemoveBg("transparent")],
-      ["📸 Passport", () => executeToolCall({ name: "setup_passport_sheet", args: { load_chat_photo: true } })],
-      ["📐 Resize", () => executeToolCall({ name: "resize_document", args: { load_chat_photo: true } })]
-    ];
-    tools.forEach(([label, fn]) => {
-      const b = document.createElement("button");
-      b.className = "ai-chip-act";
-      b.textContent = label;
-      b.onclick = () => {
-        lastImageFile = fileRef;
-        fn();
-      };
-      bar.appendChild(b);
-    });
-
-    if (showDownload) {
-      const dl = document.createElement("button");
-      dl.className = "ai-chip-act";
-      dl.textContent = "⬇ Save";
-      dl.onclick = () => {
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(fileRef);
-        a.download = fileRef.name || "edited.png";
-        a.click();
-      };
-      bar.appendChild(dl);
-    }
-    container.appendChild(bar);
-  }
-
-  function appendUserMessage(text, imgUrl, fileRef) {
-    const div = document.createElement("div");
-    div.className = "ai-msg user";
-    if (imgUrl) {
-      const img = document.createElement("img");
-      img.className = "ai-msg-img";
-      img.src = imgUrl;
-      div.appendChild(img);
-    }
-    if (text) {
-      const p = document.createElement("div");
-      p.textContent = text;
-      div.appendChild(p);
-    }
-    if (fileRef) addImageActionChips(div, fileRef, false);
-    messagesEl.appendChild(div);
-    messagesEl.scrollTop = messagesEl.scrollHeight;
-  }
-
-  function appendBotMessage(text, imgUrl = null, fileRef = null, isError = false) {
-    const div = document.createElement("div");
-    div.className = "ai-msg bot" + (isError ? " error" : "");
-    if (imgUrl) {
-      const img = document.createElement("img");
-      img.className = "ai-msg-img";
-      img.src = imgUrl;
-      div.appendChild(img);
-    }
-    const p = document.createElement("div");
-    p.textContent = text;
-    div.appendChild(p);
-    if (fileRef) addImageActionChips(div, fileRef, true);
-    messagesEl.appendChild(div);
-    messagesEl.scrollTop = messagesEl.scrollHeight;
-    return div;
-  }
-
-  // ---------------- AUTONOMOUS GEMINI AGENT LOOP ----------------
-  async function sendMessage() {
-    if (isBusy) return;
-    const text = textInput.value.trim();
-    const imgPack = pendingImage;
-    if (!text && !imgPack) return;
-
-    textInput.value = "";
-    clearAttachment();
-    appendUserMessage(text, imgPack?.dataUrl || null, imgPack?.file || null);
-
-    isBusy = true;
-    sendBtn.disabled = true;
-
-    try {
-      let prog = createProgressBubble("🤖 Gemini soch raha hai...", true);
-      let res = await fetch("/api/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message: text,
-          history: chatHistory,
-          appContext: getAppContext(),
-          image: imgPack ? { mimeType: imgPack.mimeType, data: imgPack.base64 } : null
-        })
-      });
-
-      let data = await res.json();
-      prog.remove();
-
-      if (!res.ok || data.error) {
-        appendBotMessage(data.error || "API error aaya hai.", null, null, true);
-        return;
-      }
-
-      // Maintain temporary agent conversation loop for multi-step tool calling
-      const agentContents = [];
-      for (const h of chatHistory.slice(-10)) {
-        agentContents.push({ role: h.role, parts: [{ text: h.text }] });
-      }
-      if (data.sentUserContent) agentContents.push(data.sentUserContent);
-
-      let finalReply = data.text || "";
-      let steps = 0;
-
-      while (data.functionCalls && data.functionCalls.length > 0 && steps < 5) {
-        steps++;
-        if (data.modelContent) agentContents.push(data.modelContent);
-
-        const fnResponseParts = [];
-        for (const fc of data.functionCalls) {
-          const resultObj = await executeToolCall(fc);
-          const respPart = {
-            functionResponse: {
-              name: fc.name,
-              response: resultObj
-            }
-          };
-          if (fc.id) respPart.functionResponse.id = fc.id;
-          fnResponseParts.push(respPart);
-        }
-
-        agentContents.push({ role: "user", parts: fnResponseParts });
-
-        prog = createProgressBubble("🤖 Gemini verify kar raha hai...", true);
-        res = await fetch("/api/chat", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            agentContents,
-            appContext: getAppContext()
-          })
-        });
-        data = await res.json();
-        prog.remove();
-
-        if (!res.ok || data.error) {
-          appendBotMessage(data.error || "Agent continuation error.", null, null, true);
-          return;
-        }
-        if (data.text) finalReply = data.text;
-      }
-
-      if (finalReply) {
-        appendBotMessage(finalReply);
-      } else {
-        appendBotMessage("✅ Kaam ho gaya!");
-      }
-
-      chatHistory.push({ role: "user", text: text || "[Photo attached]" });
-      chatHistory.push({ role: "model", text: finalReply || "Done!" });
-      if (chatHistory.length > 16) chatHistory = chatHistory.slice(-16);
-    } catch (err) {
-      appendBotMessage("Network error — check Cloudflare deployment.", null, null, true);
-    } finally {
-      isBusy = false;
-      sendBtn.disabled = false;
-    }
-  }
-})();
+};
