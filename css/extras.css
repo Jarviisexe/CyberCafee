@@ -1,0 +1,316 @@
+/* Top Notice Bar & Auth Nav Controls */
+.site-notice-bar {
+  display: none;
+  margin-bottom: 16px;
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: linear-gradient(90deg, rgba(59, 130, 246, 0.16), rgba(139, 92, 246, 0.16));
+  border: 1px solid rgba(139, 92, 246, 0.4);
+  color: #e0e7ff;
+  font-size: 0.84rem;
+  font-weight: 700;
+  text-align: center;
+}
+.site-notice-bar.show { display: block; }
+
+.nav-auth-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: rgba(15, 23, 42, 0.75);
+  color: #e2e8f0;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.18s;
+}
+.nav-auth-btn:hover {
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.18);
+  color: #fff;
+}
+.nav-admin-btn {
+  display: none;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(250, 204, 21, 0.5);
+  background: rgba(250, 204, 21, 0.15);
+  color: #fde047;
+  font-size: 0.78rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+.nav-admin-btn.show { display: inline-flex; }
+
+/* Gemini OCR Studio */
+.ocr-grid {
+  display: grid;
+  grid-template-columns: 380px 1fr;
+  gap: 20px;
+  align-items: start;
+}
+@media (max-width: 920px) { .ocr-grid { grid-template-columns: 1fr; } }
+
+.ocr-preview-img {
+  width: 100%;
+  max-height: 300px;
+  object-fit: contain;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: #0b0f19;
+  display: none;
+  margin-top: 10px;
+}
+.ocr-fields-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 12px;
+}
+.ocr-field-card {
+  background: rgba(15, 23, 42, 0.7);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 11px;
+  padding: 10px 12px;
+}
+.ocr-field-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  color: #94a3b8;
+  margin-bottom: 5px;
+}
+.ocr-field-val {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: #f8fafc;
+  word-break: break-word;
+}
+.ocr-raw-box {
+  width: 100%;
+  min-height: 150px;
+  margin-top: 14px;
+  padding: 12px;
+  border-radius: 11px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  background: #0b0f19;
+  color: #e2e8f0;
+  font-size: 0.84rem;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+/* PDF Split & Slide Reorder */
+.pdf-pages-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 14px;
+  margin-top: 16px;
+}
+.pdf-page-card {
+  background: #131b2e;
+  border: 1.5px solid rgba(148, 163, 184, 0.2);
+  border-radius: 12px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: grab;
+  transition: transform 0.15s, border-color 0.15s;
+}
+.pdf-page-card:active { cursor: grabbing; }
+.pdf-page-card.dragging { opacity: 0.45; border-color: #8b5cf6; }
+.pdf-page-card.drag-target { border-color: #38bdf8; box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.35); }
+.pdf-page-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.75rem;
+  font-weight: 800;
+  color: #e2e8f0;
+}
+.pdf-page-src {
+  font-size: 0.68rem;
+  color: #94a3b8;
+  max-width: 90px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pdf-thumb-wrap {
+  width: 100%;
+  aspect-ratio: 210 / 297;
+  background: #0b0f19;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 6px;
+}
+.pdf-thumb-wrap img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  transition: transform 0.2s;
+}
+.pdf-page-tools {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+}
+
+/* Sarkari Jobs & Portals */
+.vacancy-layout {
+  display: grid;
+  grid-template-columns: 340px 1fr;
+  gap: 20px;
+  align-items: start;
+}
+@media (max-width: 920px) { .vacancy-layout { grid-template-columns: 1fr; } }
+
+.portal-chips-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+}
+.portal-link-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 11px 12px;
+  border-radius: 11px;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  color: #f8fafc;
+  text-decoration: none;
+  transition: all 0.16s;
+}
+.portal-link-card:hover {
+  border-color: #3b82f6;
+  transform: translateY(-2px);
+  background: rgba(59, 130, 246, 0.14);
+}
+.portal-badge {
+  align-self: flex-start;
+  font-size: 0.65rem;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(139, 92, 246, 0.25);
+  color: #c4b5fd;
+}
+.vacancy-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.vacancy-item {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+}
+.vacancy-item:hover { border-color: rgba(56, 189, 248, 0.45); }
+.vacancy-info strong {
+  display: block;
+  font-size: 0.88rem;
+  color: #f8fafc;
+  line-height: 1.4;
+}
+.vacancy-info span {
+  font-size: 0.74rem;
+  color: #94a3b8;
+}
+.vacancy-btns {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* Auth Modal & Admin Dashboard */
+.auth-modal-card {
+  width: 100%;
+  max-width: 420px;
+  background: #0f172a;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+}
+.auth-body {
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+.admin-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.admin-kpi {
+  background: rgba(15, 23, 42, 0.8);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 12px;
+  padding: 14px;
+}
+.admin-kpi span {
+  font-size: 0.74rem;
+  color: #94a3b8;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+.admin-kpi strong {
+  display: block;
+  font-size: 1.45rem;
+  color: #f8fafc;
+  margin-top: 4px;
+}
+.admin-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 12px;
+}
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+}
+.admin-table th, .admin-table td {
+  padding: 10px 12px;
+  text-align: left;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+}
+.admin-table th {
+  background: rgba(15, 23, 42, 0.9);
+  color: #94a3b8;
+  font-weight: 800;
+  font-size: 0.73rem;
+  text-transform: uppercase;
+}
+.admin-table td { color: #e2e8f0; }
+.badge-pill {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 800;
+}
+.badge-pill.admin { background: rgba(250, 204, 21, 0.2); color: #fde047; }
+.badge-pill.active { background: rgba(16, 185, 129, 0.2); color: #34d399; }
+.badge-pill.blocked { background: rgba(244, 63, 94, 0.2); color: #fda4af; }
