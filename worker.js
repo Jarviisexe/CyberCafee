@@ -127,7 +127,7 @@ function buildSystemPrompt(appContext) {
   return `You are Gemini AI inside DocStudio Pro — you have FULL autonomous control over the website's tools via function calling, AND you are also a complete general-purpose AI assistant.
 
 Behavior Guidelines:
-1) Understand short Indian/Hinglish commands naturally from context:
+1) Understand short/casual commands naturally from context:
    - If user uploaded a photo (hasChatImage=true) and types "6" or "6 photo" -> setup_passport_sheet({ mode: 1, rows: 1, load_chat_photo: true }).
    - "12" -> setup_passport_sheet({ mode: 1, rows: 2, load_chat_photo: true }).
    - "3+3" or "2 person" -> setup_passport_sheet({ mode: 2, rows: 1, load_chat_photo: true }).
@@ -299,6 +299,19 @@ async function isLoginRequired(db) {
   await ensureSchema(db);
   const row = await db.prepare("SELECT value FROM settings WHERE key = ?").bind(LOCK_KEY).first();
   return row ? row.value !== "0" : true;
+}
+
+async function getAlertNotice(db) {
+  const empty = { enabled: false, title: "", message: "", type: "info", version: 0 };
+  if (!db) return empty;
+  await ensureSchema(db);
+  const row = await db.prepare("SELECT value FROM settings WHERE key = 'alert_notice'").first();
+  if (!row || !row.value) return empty;
+  try {
+    return { ...empty, ...JSON.parse(row.value) };
+  } catch {
+    return empty;
+  }
 }
 
 // ---------------- GEMINI CALLS ----------------
@@ -498,11 +511,12 @@ export default {
       try {
         // ---- BOOTSTRAP ----
         if (path === "/api/public/bootstrap" && request.method === "GET") {
-          if (!env.DB) return Response.json({ links: [], requireLogin: true, hasAdmin: false, notice: "", user: null });
+          if (!env.DB) return Response.json({ links: [], requireLogin: true, hasAdmin: false, notice: "", alertNotice: { enabled: false }, user: null });
           await ensureSchema(env.DB);
           const links = await env.DB.prepare("SELECT id, title, url, category, badge FROM custom_links ORDER BY id DESC").all();
           const reqLogin = await isLoginRequired(env.DB);
           const notice = await env.DB.prepare("SELECT value FROM settings WHERE key = 'notice_text'").first();
+          const alertNotice = await getAlertNotice(env.DB);
           const adminCount = await env.DB.prepare("SELECT COUNT(*) as c FROM users WHERE role = 'admin'").first();
           const auth = await getAuthContext(request, env);
 
@@ -516,13 +530,14 @@ export default {
             requireLogin: reqLogin,
             hasAdmin: Boolean(adminCount && adminCount.c > 0),
             notice: notice?.value || "",
+            alertNotice,
             user: auth.user,
             tokenInvalid: auth.tokenInvalid,
             refreshedToken
           });
         }
 
-        // ---- LIVE VACANCY FEED (PUBLIC — NO LOGIN REQUIRED) ----
+        // ---- LIVE VACANCY FEED (PUBLIC) ----
         if (path === "/api/vacancies" && request.method === "GET") {
           const live = await fetchLiveVacancies();
           let pinned = [], portals = [];
@@ -538,7 +553,7 @@ export default {
 
         // ---- AUTH: REGISTER ----
         if (path === "/api/auth/register" && request.method === "POST") {
-          if (!env.DB) return Response.json({ error: "Cloudflare D1 Database (DB) bound nahi hai." }, { status: 500 });
+          if (!env.DB) return Response.json({ error: "Database is not configured." }, { status: 500 });
           await ensureSchema(env.DB);
           const body = await request.json();
           const name = (body.name || "").trim();
@@ -547,14 +562,14 @@ export default {
           const password = (body.password || "").toString().trim();
 
           if (!name || !identifier || password.length < 4) {
-            return Response.json({ error: "Name, Email/Mobile aur kam se kam 4-character Password daalein." }, { status: 400 });
+            return Response.json({ error: "Please enter your Name, Email/Mobile, and a Password (min. 4 characters)." }, { status: 400 });
           }
 
           const existing = await env.DB.prepare(
             "SELECT id FROM users WHERE identifier = ? OR lower(trim(identifier)) = ?"
           ).bind(identifier, rawId).first();
           if (existing) {
-            return Response.json({ error: "Ye Email / Mobile pehle se registered hai. Seedha Login karein!" }, { status: 409 });
+            return Response.json({ error: "This Email or Mobile number is already registered. Please sign in instead." }, { status: 409 });
           }
 
           const adminCount = await env.DB.prepare("SELECT COUNT(*) as c FROM users WHERE role = 'admin'").first();
@@ -571,7 +586,7 @@ export default {
           ).bind(identifier).first();
 
           if (!user) {
-            return Response.json({ error: "Registration save nahi ho paya, dobara try karein." }, { status: 500 });
+            return Response.json({ error: "Could not complete registration. Please try again." }, { status: 500 });
           }
 
           const token = await signToken({ uid: user.id, role: user.role }, env);
@@ -580,7 +595,7 @@ export default {
 
         // ---- AUTH: LOGIN ----
         if (path === "/api/auth/login" && request.method === "POST") {
-          if (!env.DB) return Response.json({ error: "Cloudflare D1 Database (DB) bound nahi hai." }, { status: 500 });
+          if (!env.DB) return Response.json({ error: "Database is not configured." }, { status: 500 });
           await ensureSchema(env.DB);
           const body = await request.json();
           const rawId = (body.identifier || "").trim().toLowerCase();
@@ -589,7 +604,7 @@ export default {
           const adminOnly = Boolean(body.adminOnly);
 
           if (!identifier || !password) {
-            return Response.json({ error: "Email/Mobile aur Password dono daalein." }, { status: 400 });
+            return Response.json({ error: "Please enter both your Email/Mobile and Password." }, { status: 400 });
           }
 
           const userRow = await env.DB.prepare(
@@ -597,19 +612,19 @@ export default {
           ).bind(identifier, rawId).first();
 
           if (!userRow) {
-            return Response.json({ error: "Account nahi mila. Kripya pehle Register karein." }, { status: 401 });
+            return Response.json({ error: "Account not found. Please register first." }, { status: 401 });
           }
           if (userRow.status === "blocked") {
-            return Response.json({ error: "Aapka account Admin ne block kiya hua hai." }, { status: 403 });
+            return Response.json({ error: "Your account has been suspended by the administrator." }, { status: 403 });
           }
 
           const valid = await verifyPassword(password, userRow.password_hash);
           if (!valid) {
-            return Response.json({ error: "Galat Password! Dobara check karein." }, { status: 401 });
+            return Response.json({ error: "Incorrect password. Please try again." }, { status: 401 });
           }
 
           if (adminOnly && userRow.role !== "admin") {
-            return Response.json({ error: "Ye normal User account hai, Admin account nahi! User Login tab use karein." }, { status: 403 });
+            return Response.json({ error: "This is a standard user account, not an Admin account. Please use User Login." }, { status: 403 });
           }
 
           const now = new Date().toISOString();
@@ -650,7 +665,7 @@ export default {
         if (path.startsWith("/api/admin/")) {
           const auth = await getAuthContext(request, env);
           if (!auth.user || auth.user.role !== "admin") {
-            return Response.json({ error: "Admin access required" }, { status: 403 });
+            return Response.json({ error: "Administrator access required." }, { status: 403 });
           }
           await ensureSchema(env.DB);
 
@@ -668,6 +683,7 @@ export default {
             const links = await env.DB.prepare("SELECT id, title, url, category, badge FROM custom_links ORDER BY id DESC").all();
             const reqLogin = await isLoginRequired(env.DB);
             const notice = await env.DB.prepare("SELECT value FROM settings WHERE key = 'notice_text'").first();
+            const alertNotice = await getAlertNotice(env.DB);
 
             return Response.json({
               users: usersRes.results || [],
@@ -676,16 +692,17 @@ export default {
               recent: recent.results || [],
               links: links.results || [],
               requireLogin: reqLogin,
-              notice: notice?.value || ""
+              notice: notice?.value || "",
+              alertNotice
             });
           }
 
           if (path === "/api/admin/user-action" && request.method === "POST") {
             const body = await request.json();
             const targetId = parseInt(body.userId, 10);
-            if (!targetId) return Response.json({ error: "Invalid userId" }, { status: 400 });
+            if (!targetId) return Response.json({ error: "Invalid user ID." }, { status: 400 });
             if (targetId === auth.user.id && (body.action === "block" || body.action === "delete")) {
-              return Response.json({ error: "Khud ko block/delete nahi kar sakte." }, { status: 400 });
+              return Response.json({ error: "You cannot block or delete your own admin account." }, { status: 400 });
             }
             if (body.action === "block") {
               await env.DB.prepare("UPDATE users SET status = 'blocked' WHERE id = ?").bind(targetId).run();
@@ -707,6 +724,16 @@ export default {
             if (typeof body.notice === "string") {
               await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('notice_text', ?)").bind(body.notice.trim()).run();
             }
+            if (body.alertNotice && typeof body.alertNotice === "object") {
+              const payload = {
+                enabled: Boolean(body.alertNotice.enabled),
+                title: String(body.alertNotice.title || "Important Notice").trim().slice(0, 100),
+                message: String(body.alertNotice.message || "").trim().slice(0, 1200),
+                type: ["info", "update", "warning", "urgent"].includes(body.alertNotice.type) ? body.alertNotice.type : "info",
+                version: Date.now()
+              };
+              await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('alert_notice', ?)").bind(JSON.stringify(payload)).run();
+            }
             return Response.json({ ok: true });
           }
 
@@ -717,7 +744,7 @@ export default {
             const category = body.category === "vacancy" ? "vacancy" : "portal";
             const badge = (body.badge || "").trim().slice(0, 12);
             if (!title || !linkUrl.startsWith("http")) {
-              return Response.json({ error: "Valid Title aur https:// URL daalein." }, { status: 400 });
+              return Response.json({ error: "Please enter a valid title and an https:// URL." }, { status: 400 });
             }
             await env.DB.prepare(
               "INSERT INTO custom_links (title, url, category, badge, created_at) VALUES (?, ?, ?, ?, ?)"
@@ -732,19 +759,19 @@ export default {
           }
         }
 
-        // ---- PROTECTED AI ROUTES (OCR, CHAT, IMAGE EDIT) ----
+        // ---- PROTECTED AI ROUTES ----
         if (path === "/api/ocr" || path === "/api/chat" || path === "/api/image-edit") {
-          if (request.method !== "POST") return Response.json({ error: "Method not allowed" }, { status: 405 });
+          if (request.method !== "POST") return Response.json({ error: "Method not allowed." }, { status: 405 });
           const auth = await getAuthContext(request, env);
           if (await isLoginRequired(env.DB) && !auth.user) {
-            return Response.json({ error: "Kripya pehle Register ya Login karein.", authRequired: true }, { status: 401 });
+            return Response.json({ error: "Please register or sign in to use this feature.", authRequired: true }, { status: 401 });
           }
-          if (!env.GEMINI_API_KEY) return Response.json({ error: "GEMINI_API_KEY missing" }, { status: 500 });
+          if (!env.GEMINI_API_KEY) return Response.json({ error: "GEMINI_API_KEY is not configured." }, { status: 500 });
 
           const body = await request.json();
 
           if (path === "/api/ocr") {
-            if (!body.image?.data) return Response.json({ error: "Image required" }, { status: 400 });
+            if (!body.image?.data) return Response.json({ error: "An image is required for OCR." }, { status: 400 });
             const ocrRes = await callGeminiOcr(env.GEMINI_API_KEY, body.image);
             if (!ocrRes.ok) return Response.json({ error: ocrRes.error }, { status: 502 });
             await logUsage(env.DB, auth.user, "ocr", "extract", 0, ocrRes.fields?.doc_type || "");
@@ -753,7 +780,7 @@ export default {
 
           if (path === "/api/image-edit") {
             const prompt = (body.prompt || "").toString().trim();
-            if (!prompt) return Response.json({ error: "Prompt required" }, { status: 400 });
+            if (!prompt) return Response.json({ error: "Prompt is required." }, { status: 400 });
             const imgRes = await callGeminiImage(env.GEMINI_API_KEY, prompt, body.image || null);
             if (!imgRes.ok) return Response.json(imgRes, { status: imgRes.billingRequired ? 200 : 502 });
             return Response.json(imgRes);
@@ -768,7 +795,7 @@ export default {
           const history = Array.isArray(body.history) ? body.history.slice(-10) : [];
           const message = (body.message || "").toString().trim();
           const image = body.image || null;
-          if (!message && !image) return Response.json({ error: "Message or image required" }, { status: 400 });
+          if (!message && !image) return Response.json({ error: "Message or image is required." }, { status: 400 });
 
           const contents = [];
           for (const h of history) {
@@ -794,9 +821,9 @@ export default {
           return Response.json({ ...result, sentUserContent: { role: "user", parts: userParts } });
         }
 
-        return Response.json({ error: "Unknown API route" }, { status: 404 });
+        return Response.json({ error: "API route not found." }, { status: 404 });
       } catch (err) {
-        return Response.json({ error: err.message || "Server error" }, { status: 500 });
+        return Response.json({ error: err.message || "Internal server error." }, { status: 500 });
       }
     }
 
