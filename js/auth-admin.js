@@ -2,7 +2,33 @@
   const TOKEN_KEY = "docstudio_token";
   const USER_CACHE_KEY = "docstudio_user";
 
-  // Dual storage (localStorage + 12-hour Cookie) so session persists smoothly for 12+ hours
+  // Sirf ye 3 tabs BINA Login ke open honge (Home, Sarkari Jobs, Age Calculator)
+  const PUBLIC_TABS = new Set(["homeTab", "vacancyTab", "ageTab"]);
+
+  // Baaki SAARE tools Login/Register ke bina 100% LOCK rahenge
+  const LOCKED_TABS = new Set([
+    "cardPrintTab",
+    "aadhaarTab",
+    "passportTab",
+    "pdfSplitTab",
+    "ocrTab",
+    "multiTab",
+    "resizeTab"
+  ]);
+
+  const TAB_TITLES = {
+    cardPrintTab: "Card Print (PDF)",
+    aadhaarTab: "Aadhaar (A4)",
+    passportTab: "Passport Photo Studio",
+    pdfSplitTab: "PDF Split & Merge Studio",
+    ocrTab: "Gemini Smart OCR",
+    multiTab: "Multi-Page A4",
+    resizeTab: "PDF / JPG Resize",
+    vacancyTab: "Sarkari Jobs & Portals",
+    ageTab: "Age Calculator",
+    adminTab: "Admin Control Panel"
+  };
+
   function getSavedToken() {
     let t = "";
     try { t = localStorage.getItem(TOKEN_KEY) || ""; } catch {}
@@ -40,14 +66,13 @@
     }
   }
 
-  // Restore instant cached session so page never flashes logged-out
   let currentUser = getSavedToken() ? getCachedUser() : null;
-  let requireLogin = true; // Mandatory registration/login by default!
+  let requireLogin = true;
   let hasAdmin = true;
-  let authMode = "login"; // 'login' | 'register' | 'admin'
+  let authMode = "login";
   let pendingTabAfterAuth = null;
 
-  // Automatically attach Bearer token to ALL /api/ requests (including AI Chat & OCR)
+  // Auto-attach Bearer token on all /api/ calls
   const _origFetch = window.fetch.bind(window);
   window.fetch = async function (input, init = {}) {
     const url = typeof input === "string" ? input : (input && input.url) || "";
@@ -67,42 +92,94 @@
     return _origFetch(input, init);
   };
 
-  const EXTRA_TITLES = {
-    ocrTab: "Gemini Smart OCR",
-    pdfSplitTab: "PDF Split & Merge Studio",
-    vacancyTab: "Sarkari Jobs & Portals",
-    adminTab: "Admin Control Panel"
-  };
+  function isTabBlocked(tabId) {
+    if (tabId === "adminTab") return !(currentUser && currentUser.role === "admin");
+    if (PUBLIC_TABS.has(tabId)) return false;
+    return requireLogin && !currentUser;
+  }
 
-  // Block ALL tool tabs until registered/logged in (when requireLogin is active)
+  // Update visual 🔒 Lock pills on Homepage Bento cards
+  function syncCardLocks() {
+    document.querySelectorAll("#homeTab .bento-card").forEach((card) => {
+      const oc = card.getAttribute("onclick") || "";
+      const m = oc.match(/switchTab\(\s*['"]([^'"]+)['"]/);
+      const tabId = m ? m[1] : "";
+      const locked = Boolean(tabId && LOCKED_TABS.has(tabId) && requireLogin && !currentUser);
+
+      card.classList.toggle("is-locked", locked);
+      let pill = card.querySelector(".bento-lock-pill");
+      if (locked) {
+        if (!pill) {
+          pill = document.createElement("span");
+          pill.className = "bento-lock-pill";
+          pill.textContent = "🔒 Login";
+          card.appendChild(pill);
+        }
+      } else if (pill) {
+        pill.remove();
+      }
+    });
+  }
+
+  // Self-healing switchTab (Strictly locks all tools except Home, Sarkari Jobs, Age Calculator)
   const origSwitchTab = window.switchTab;
   window.switchTab = function (tabId, btn) {
-    if (tabId === "adminTab") {
-      if (!currentUser || currentUser.role !== "admin") {
-        pendingTabAfterAuth = "adminTab";
-        openAuthModal("admin", "Admin Panel kholne ke liye Admin account se login karein.");
-        return;
-      }
-    } else if (requireLogin && !currentUser && tabId !== "homeTab") {
-      pendingTabAfterAuth = tabId;
-      openAuthModal("register", "Koi bhi tool chalane ke liye pehle free Register ya Login karein.");
+    if (tabId === "adminTab" && !(currentUser && currentUser.role === "admin")) {
+      pendingTabAfterAuth = "adminTab";
+      openAuthModal("admin", "Admin Panel kholne ke liye Admin account se login karein.");
       return;
     }
 
-    if (origSwitchTab) origSwitchTab(tabId, btn);
+    if (isTabBlocked(tabId)) {
+      pendingTabAfterAuth = tabId;
+      openAuthModal("register", "Is feature ko chalane ke liye pehle Register ya Login karein.");
+      return;
+    }
+
+    // Call original switchTab safely (handles lazy module loaders inside core.js)
+    try {
+      if (typeof origSwitchTab === "function") origSwitchTab(tabId, btn);
+    } catch {}
+
+    // Enforce clean visibility & breadcrumb even if origSwitchTab failed without btn
+    document.querySelectorAll(".tab-view").forEach((sec) => {
+      sec.classList.toggle("active", sec.id === tabId);
+    });
+    const bc = document.getElementById("toolBreadcrumb");
+    if (bc) bc.style.display = tabId === "homeTab" ? "none" : "flex";
     const titleEl = document.getElementById("activeToolTitle");
-    if (titleEl && EXTRA_TITLES[tabId]) titleEl.textContent = EXTRA_TITLES[tabId];
+    if (titleEl && TAB_TITLES[tabId]) titleEl.textContent = TAB_TITLES[tabId];
+
+    // Ensure Aadhaar preview canvas redraws cleanly when opened
+    if (tabId === "aadhaarTab" && typeof window.renderA4 === "function") {
+      setTimeout(() => window.renderA4(), 30);
+    }
     if (tabId === "vacancyTab") loadVacancies();
     if (tabId === "adminTab") loadAdminOverview();
+    window.scrollTo({ top: 0, behavior: "instant" });
   };
 
-  // Block AI Chat open buttons too if not logged in
+  // Capture-phase click guard BEFORE inline onclick fires (so locked cards NEVER flicker/open!)
   document.addEventListener("click", (e) => {
-    const trigger = e.target.closest("#aiFabBtn, #navAiBtn");
-    if (trigger && requireLogin && !currentUser) {
+    const aiTrigger = e.target.closest("#aiFabBtn, #navAiBtn");
+    if (aiTrigger && requireLogin && !currentUser) {
       e.preventDefault();
       e.stopImmediatePropagation();
       openAuthModal("register", "Gemini AI Chat chalane ke liye pehle Register ya Login karein.");
+      return;
+    }
+
+    const card = e.target.closest("#homeTab .bento-card");
+    if (card) {
+      const oc = card.getAttribute("onclick") || "";
+      const m = oc.match(/switchTab\(\s*['"]([^'"]+)['"]/);
+      const tabId = m ? m[1] : "";
+      if (tabId && isTabBlocked(tabId)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        pendingTabAfterAuth = tabId;
+        openAuthModal("register", "Is tool ko use karne ke liye pehle Register ya Login karein.");
+      }
     }
   }, true);
 
@@ -184,6 +261,7 @@
         adminBtn.classList.remove("is-admin");
       }
     }
+    syncCardLocks();
   }
   syncAuthUI();
 
@@ -221,12 +299,13 @@
     const hintEl = document.getElementById("authHintText");
     const submitBtn = document.getElementById("authSubmitBtn");
 
+    if (!card) return;
     card.classList.toggle("admin-theme", mode === "admin");
-    document.getElementById("authModeLoginBtn").classList.toggle("active", mode === "login");
-    document.getElementById("authModeRegBtn").classList.toggle("active", mode === "register");
-    document.getElementById("authModeAdminBtn").classList.toggle("active", mode === "admin");
+    document.getElementById("authModeLoginBtn")?.classList.toggle("active", mode === "login");
+    document.getElementById("authModeRegBtn")?.classList.toggle("active", mode === "register");
+    document.getElementById("authModeAdminBtn")?.classList.toggle("active", mode === "admin");
 
-    nameWrap.style.display = mode === "register" ? "block" : "none";
+    if (nameWrap) nameWrap.style.display = mode === "register" ? "block" : "none";
 
     if (mode === "admin") {
       orb.textContent = "🛡️";
@@ -235,7 +314,7 @@
       submitBtn.textContent = "🛡️ Enter Admin Panel";
       hintEl.textContent = customHint || (hasAdmin
         ? "Apne Admin Email/Mobile aur Password se login karein."
-        : "Abhi koi Admin nahi bana hai — pehle 'Register' tab par jaakar apna pehla account banayein (wo automatically Admin banega!).");
+        : "Abhi koi Admin nahi bana hai — pehle 'Register' tab par apna pehla account banayein (wo automatically Admin banega!).");
     } else if (mode === "register") {
       orb.textContent = "✨";
       title.textContent = "Create Account";
@@ -251,12 +330,14 @@
       submitBtn.textContent = "🔓 Login Now";
       hintEl.textContent = customHint || "Apna registered Email ya 10-digit Mobile number daalein.";
     }
-    document.getElementById("authErrorMsg").textContent = "";
+    const errEl = document.getElementById("authErrorMsg");
+    if (errEl) errEl.textContent = "";
   }
 
   function openAuthModal(mode = "login", hint = "") {
     const modal = document.getElementById("authModal");
     const card = document.getElementById("authCard");
+    if (!modal || !card) return;
     applyAuthModeUI(mode, hint);
     card.classList.remove("coin-flip", "coin-enter");
     void card.offsetWidth;
@@ -266,7 +347,7 @@
   window.openAuthModal = openAuthModal;
 
   window.closeAuthModal = () => {
-    document.getElementById("authModal").classList.remove("open");
+    document.getElementById("authModal")?.classList.remove("open");
     pendingTabAfterAuth = null;
   };
 
@@ -276,13 +357,12 @@
     card.classList.remove("coin-enter", "coin-flip");
     void card.offsetWidth;
     card.classList.add("coin-flip");
-    // Swap fields smoothly mid-flip (like flipping a coin to the other face!)
     setTimeout(() => applyAuthModeUI(mode), 220);
   };
 
   window.toggleAuthPassEye = () => {
     const inp = document.getElementById("authPassInput");
-    inp.type = inp.type === "password" ? "text" : "password";
+    if (inp) inp.type = inp.type === "password" ? "text" : "password";
   };
 
   window.submitAuthForm = async () => {
@@ -423,6 +503,10 @@
   window.loadVacancies = loadVacancies;
 
   window.askAiAboutVacancy = (title) => {
+    if (requireLogin && !currentUser) {
+      openAuthModal("register", "AI Vacancy Info ke liye pehle Register ya Login karein.");
+      return;
+    }
     const fab = document.getElementById("aiFabBtn");
     const input = document.getElementById("aiTextInput");
     const send = document.getElementById("aiSendBtn");
