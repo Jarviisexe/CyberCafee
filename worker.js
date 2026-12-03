@@ -139,6 +139,8 @@ Behavior Guidelines:
 }
 
 // ---------------- D1 AUTO SCHEMA & CRYPTO AUTH ----------------
+const SESSION_HOURS = 12;
+const LOCK_KEY = "require_login_v2";
 let schemaReady = false;
 
 async function ensureSchema(db) {
@@ -179,6 +181,8 @@ async function ensureSchema(db) {
     )`)
   ]);
 
+  await db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES (?, '1')").bind(LOCK_KEY).run();
+
   const linkCount = await db.prepare("SELECT COUNT(*) as c FROM custom_links").first();
   if (!linkCount || linkCount.c === 0) {
     const now = new Date().toISOString();
@@ -199,6 +203,18 @@ async function ensureSchema(db) {
     );
   }
   schemaReady = true;
+}
+
+function normalizeIdentifier(raw) {
+  let s = (raw || "").toString().trim().toLowerCase().replace(/\s+/g, "");
+  if (!s) return "";
+  if (!s.includes("@")) {
+    const digits = s.replace(/[^\d]/g, "");
+    if (digits.length === 12 && digits.startsWith("91")) return digits.slice(2);
+    if (digits.length === 11 && digits.startsWith("0")) return digits.slice(1);
+    if (digits.length === 10) return digits;
+  }
+  return s;
 }
 
 const toHex = (buf) => Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -227,13 +243,14 @@ async function verifyPassword(password, stored) {
 }
 
 async function getHmacKey(env) {
-  const raw = `docstudio-jwt:${env.JWT_SECRET || env.GEMINI_API_KEY || "fallback-key"}`;
+  const raw = `docstudio-jwt-v2:${env.JWT_SECRET || env.GEMINI_API_KEY || "docstudio-static-key"}`;
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw));
   return crypto.subtle.importKey("raw", hash, { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
 }
 
 async function signToken(payload, env) {
-  const data = b64u(JSON.stringify({ ...payload, exp: Date.now() + 30 * 86400000 }));
+  const exp = Date.now() + SESSION_HOURS * 3600 * 1000;
+  const data = b64u(JSON.stringify({ ...payload, exp }));
   const key = await getHmacKey(env);
   const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(data));
   const sigStr = btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -256,16 +273,32 @@ async function verifyToken(token, env) {
   }
 }
 
-async function getAuthUser(request, env) {
+function extractRequestToken(request) {
   const auth = request.headers.get("Authorization") || "";
-  const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
-  if (!token) return null;
+  if (auth.startsWith("Bearer ")) return auth.slice(7).trim();
+  const cookie = request.headers.get("Cookie") || "";
+  const match = cookie.match(/(?:^|;\s*)docstudio_token=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : "";
+}
+
+async function getAuthContext(request, env) {
+  const token = extractRequestToken(request);
+  if (!token) return { user: null, tokenSent: false, tokenInvalid: false };
   const payload = await verifyToken(token, env);
-  if (!payload || !payload.uid || !env.DB) return null;
+  if (!payload || !payload.uid || !env.DB) return { user: null, tokenSent: true, tokenInvalid: true };
   await ensureSchema(env.DB);
-  const user = await env.DB.prepare("SELECT id, name, identifier, role, status, photos_count, last_active, created_at FROM users WHERE id = ?").bind(payload.uid).first();
-  if (!user || user.status === "blocked") return null;
-  return user;
+  const user = await env.DB.prepare(
+    "SELECT id, name, identifier, role, status, photos_count, last_active, created_at FROM users WHERE id = ?"
+  ).bind(payload.uid).first();
+  if (!user || user.status === "blocked") return { user: null, tokenSent: true, tokenInvalid: true };
+  return { user, tokenSent: true, tokenInvalid: false };
+}
+
+async function isLoginRequired(db) {
+  if (!db) return true;
+  await ensureSchema(db);
+  const row = await db.prepare("SELECT value FROM settings WHERE key = ?").bind(LOCK_KEY).first();
+  return row ? row.value !== "0" : true;
 }
 
 // ---------------- GEMINI CALLS ----------------
@@ -390,7 +423,7 @@ async function callGeminiImage(apiKey, prompt, image) {
   return { ok: false, billingRequired: lastStatus === 429, error: lastError };
 }
 
-// ---------------- LIVE SARKARI VACANCY RSS PARSER ----------------
+// ---------------- LIVE SARKARI VACANCY RSS ----------------
 let vacancyCache = { ts: 0, items: [] };
 
 async function fetchLiveVacancies() {
@@ -416,12 +449,7 @@ async function fetchLiveVacancies() {
       const pubDate = getTag("pubDate");
       const source = getTag("source") || "Govt Job News";
       if (title && link) {
-        items.push({
-          title,
-          url: link,
-          source,
-          date: pubDate ? pubDate.slice(0, 16) : "Latest"
-        });
+        items.push({ title, url: link, source, date: pubDate ? pubDate.slice(0, 16) : "Latest" });
       }
     }
     if (items.length) vacancyCache = { ts: Date.now(), items };
@@ -468,27 +496,36 @@ export default {
       }
 
       try {
-        // ---- PUBLIC SETTINGS & LINKS ----
+        // ---- BOOTSTRAP ----
         if (path === "/api/public/bootstrap" && request.method === "GET") {
-          if (!env.DB) return Response.json({ links: [], requireLogin: false, notice: "", user: null });
+          if (!env.DB) return Response.json({ links: [], requireLogin: true, hasAdmin: false, notice: "", user: null });
           await ensureSchema(env.DB);
           const links = await env.DB.prepare("SELECT id, title, url, category, badge FROM custom_links ORDER BY id DESC").all();
-          const reqLogin = await env.DB.prepare("SELECT value FROM settings WHERE key = 'require_login'").first();
+          const reqLogin = await isLoginRequired(env.DB);
           const notice = await env.DB.prepare("SELECT value FROM settings WHERE key = 'notice_text'").first();
-          const user = await getAuthUser(request, env);
+          const adminCount = await env.DB.prepare("SELECT COUNT(*) as c FROM users WHERE role = 'admin'").first();
+          const auth = await getAuthContext(request, env);
+
+          let refreshedToken = null;
+          if (auth.user) {
+            refreshedToken = await signToken({ uid: auth.user.id, role: auth.user.role }, env);
+          }
+
           return Response.json({
             links: links.results || [],
-            requireLogin: reqLogin?.value === "1",
+            requireLogin: reqLogin,
+            hasAdmin: Boolean(adminCount && adminCount.c > 0),
             notice: notice?.value || "",
-            user
+            user: auth.user,
+            tokenInvalid: auth.tokenInvalid,
+            refreshedToken
           });
         }
 
-        // ---- LIVE VACANCY FEED ----
+        // ---- LIVE VACANCY FEED (PUBLIC — NO LOGIN REQUIRED) ----
         if (path === "/api/vacancies" && request.method === "GET") {
           const live = await fetchLiveVacancies();
-          let pinned = [];
-          let portals = [];
+          let pinned = [], portals = [];
           if (env.DB) {
             await ensureSchema(env.DB);
             const allLinks = await env.DB.prepare("SELECT id, title, url, category, badge FROM custom_links ORDER BY id DESC").all();
@@ -501,51 +538,79 @@ export default {
 
         // ---- AUTH: REGISTER ----
         if (path === "/api/auth/register" && request.method === "POST") {
-          if (!env.DB) return Response.json({ error: "Database not bound" }, { status: 500 });
+          if (!env.DB) return Response.json({ error: "Cloudflare D1 Database (DB) bound nahi hai." }, { status: 500 });
           await ensureSchema(env.DB);
           const body = await request.json();
           const name = (body.name || "").trim();
-          const identifier = (body.identifier || "").trim().toLowerCase();
-          const password = (body.password || "").toString();
+          const rawId = (body.identifier || "").trim().toLowerCase();
+          const identifier = normalizeIdentifier(rawId);
+          const password = (body.password || "").toString().trim();
 
           if (!name || !identifier || password.length < 4) {
-            return Response.json({ error: "Name, Email/Mobile aur kam se kam 4-digit Password daalein." }, { status: 400 });
+            return Response.json({ error: "Name, Email/Mobile aur kam se kam 4-character Password daalein." }, { status: 400 });
           }
 
-          const existing = await env.DB.prepare("SELECT id FROM users WHERE identifier = ?").bind(identifier).first();
+          const existing = await env.DB.prepare(
+            "SELECT id FROM users WHERE identifier = ? OR lower(trim(identifier)) = ?"
+          ).bind(identifier, rawId).first();
           if (existing) {
-            return Response.json({ error: "Ye Email / Mobile pehle se registered hai. Login karein." }, { status: 409 });
+            return Response.json({ error: "Ye Email / Mobile pehle se registered hai. Seedha Login karein!" }, { status: 409 });
           }
 
-          const countRow = await env.DB.prepare("SELECT COUNT(*) as c FROM users").first();
-          const role = !countRow || countRow.c === 0 ? "admin" : "user";
+          const adminCount = await env.DB.prepare("SELECT COUNT(*) as c FROM users WHERE role = 'admin'").first();
+          const role = !adminCount || adminCount.c === 0 ? "admin" : "user";
           const pwHash = await hashPassword(password);
           const now = new Date().toISOString();
 
-          const res = await env.DB.prepare(
+          await env.DB.prepare(
             "INSERT INTO users (name, identifier, password_hash, role, status, photos_count, last_active, created_at) VALUES (?, ?, ?, ?, 'active', 0, ?, ?)"
           ).bind(name, identifier, pwHash, role, now, now).run();
 
-          const uid = res.meta?.last_row_id;
-          const user = await env.DB.prepare("SELECT id, name, identifier, role, status, photos_count, created_at FROM users WHERE id = ?").bind(uid).first();
+          const user = await env.DB.prepare(
+            "SELECT id, name, identifier, role, status, photos_count, created_at FROM users WHERE identifier = ?"
+          ).bind(identifier).first();
+
+          if (!user) {
+            return Response.json({ error: "Registration save nahi ho paya, dobara try karein." }, { status: 500 });
+          }
+
           const token = await signToken({ uid: user.id, role: user.role }, env);
           return Response.json({ ok: true, token, user });
         }
 
         // ---- AUTH: LOGIN ----
         if (path === "/api/auth/login" && request.method === "POST") {
-          if (!env.DB) return Response.json({ error: "Database not bound" }, { status: 500 });
+          if (!env.DB) return Response.json({ error: "Cloudflare D1 Database (DB) bound nahi hai." }, { status: 500 });
           await ensureSchema(env.DB);
           const body = await request.json();
-          const identifier = (body.identifier || "").trim().toLowerCase();
-          const password = (body.password || "").toString();
+          const rawId = (body.identifier || "").trim().toLowerCase();
+          const identifier = normalizeIdentifier(rawId);
+          const password = (body.password || "").toString().trim();
+          const adminOnly = Boolean(body.adminOnly);
 
-          const userRow = await env.DB.prepare("SELECT * FROM users WHERE identifier = ?").bind(identifier).first();
-          if (!userRow) return Response.json({ error: "Account nahi mila. Pehle Register karein." }, { status: 401 });
-          if (userRow.status === "blocked") return Response.json({ error: "Aapka account Admin ne block kiya hua hai." }, { status: 403 });
+          if (!identifier || !password) {
+            return Response.json({ error: "Email/Mobile aur Password dono daalein." }, { status: 400 });
+          }
+
+          const userRow = await env.DB.prepare(
+            "SELECT * FROM users WHERE identifier = ? OR lower(trim(identifier)) = ? LIMIT 1"
+          ).bind(identifier, rawId).first();
+
+          if (!userRow) {
+            return Response.json({ error: "Account nahi mila. Kripya pehle Register karein." }, { status: 401 });
+          }
+          if (userRow.status === "blocked") {
+            return Response.json({ error: "Aapka account Admin ne block kiya hua hai." }, { status: 403 });
+          }
 
           const valid = await verifyPassword(password, userRow.password_hash);
-          if (!valid) return Response.json({ error: "Galat Password!" }, { status: 401 });
+          if (!valid) {
+            return Response.json({ error: "Galat Password! Dobara check karein." }, { status: 401 });
+          }
+
+          if (adminOnly && userRow.role !== "admin") {
+            return Response.json({ error: "Ye normal User account hai, Admin account nahi! User Login tab use karein." }, { status: 403 });
+          }
 
           const now = new Date().toISOString();
           await env.DB.prepare("UPDATE users SET last_active = ? WHERE id = ?").bind(now, userRow.id).run();
@@ -568,11 +633,11 @@ export default {
         // ---- TRACK USAGE ----
         if (path === "/api/track" && request.method === "POST") {
           if (!env.DB) return Response.json({ ok: true });
-          const user = await getAuthUser(request, env);
+          const auth = await getAuthContext(request, env);
           const body = await request.json().catch(() => ({}));
           await logUsage(
             env.DB,
-            user,
+            auth.user,
             String(body.feature || "unknown").slice(0, 40),
             String(body.action || "use").slice(0, 40),
             Math.max(0, parseInt(body.photos || 0, 10) || 0),
@@ -583,8 +648,8 @@ export default {
 
         // ---- ADMIN ROUTES ----
         if (path.startsWith("/api/admin/")) {
-          const adminUser = await getAuthUser(request, env);
-          if (!adminUser || adminUser.role !== "admin") {
+          const auth = await getAuthContext(request, env);
+          if (!auth.user || auth.user.role !== "admin") {
             return Response.json({ error: "Admin access required" }, { status: 403 });
           }
           await ensureSchema(env.DB);
@@ -601,7 +666,7 @@ export default {
               "SELECT id, user_label, feature, action, photos_added, meta, created_at FROM usage_logs ORDER BY id DESC LIMIT 40"
             ).all();
             const links = await env.DB.prepare("SELECT id, title, url, category, badge FROM custom_links ORDER BY id DESC").all();
-            const reqLogin = await env.DB.prepare("SELECT value FROM settings WHERE key = 'require_login'").first();
+            const reqLogin = await isLoginRequired(env.DB);
             const notice = await env.DB.prepare("SELECT value FROM settings WHERE key = 'notice_text'").first();
 
             return Response.json({
@@ -610,7 +675,7 @@ export default {
               totals: totals || { total_actions: 0, total_photos: 0 },
               recent: recent.results || [],
               links: links.results || [],
-              requireLogin: reqLogin?.value === "1",
+              requireLogin: reqLogin,
               notice: notice?.value || ""
             });
           }
@@ -619,7 +684,7 @@ export default {
             const body = await request.json();
             const targetId = parseInt(body.userId, 10);
             if (!targetId) return Response.json({ error: "Invalid userId" }, { status: 400 });
-            if (targetId === adminUser.id && (body.action === "block" || body.action === "delete")) {
+            if (targetId === auth.user.id && (body.action === "block" || body.action === "delete")) {
               return Response.json({ error: "Khud ko block/delete nahi kar sakte." }, { status: 400 });
             }
             if (body.action === "block") {
@@ -637,7 +702,7 @@ export default {
           if (path === "/api/admin/settings" && request.method === "POST") {
             const body = await request.json();
             if (typeof body.requireLogin === "boolean") {
-              await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('require_login', ?)").bind(body.requireLogin ? "1" : "0").run();
+              await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").bind(LOCK_KEY, body.requireLogin ? "1" : "0").run();
             }
             if (typeof body.notice === "string") {
               await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('notice_text', ?)").bind(body.notice.trim()).run();
@@ -667,25 +732,24 @@ export default {
           }
         }
 
-        // ---- GEMINI OCR ----
-        if (path === "/api/ocr" && request.method === "POST") {
-          if (!env.GEMINI_API_KEY) return Response.json({ error: "GEMINI_API_KEY missing" }, { status: 500 });
-          const body = await request.json();
-          if (!body.image?.data) return Response.json({ error: "Image required" }, { status: 400 });
-          const ocrRes = await callGeminiOcr(env.GEMINI_API_KEY, body.image);
-          if (!ocrRes.ok) return Response.json({ error: ocrRes.error }, { status: 502 });
-          const user = await getAuthUser(request, env);
-          await logUsage(env.DB, user, "ocr", "extract", 0, ocrRes.fields?.doc_type || "");
-          return Response.json(ocrRes);
-        }
-
-        // ---- GEMINI CHAT & IMAGE EDIT ----
-        if (path === "/api/chat" || path === "/api/image-edit") {
+        // ---- PROTECTED AI ROUTES (OCR, CHAT, IMAGE EDIT) ----
+        if (path === "/api/ocr" || path === "/api/chat" || path === "/api/image-edit") {
           if (request.method !== "POST") return Response.json({ error: "Method not allowed" }, { status: 405 });
+          const auth = await getAuthContext(request, env);
+          if (await isLoginRequired(env.DB) && !auth.user) {
+            return Response.json({ error: "Kripya pehle Register ya Login karein.", authRequired: true }, { status: 401 });
+          }
           if (!env.GEMINI_API_KEY) return Response.json({ error: "GEMINI_API_KEY missing" }, { status: 500 });
 
           const body = await request.json();
-          const user = await getAuthUser(request, env);
+
+          if (path === "/api/ocr") {
+            if (!body.image?.data) return Response.json({ error: "Image required" }, { status: 400 });
+            const ocrRes = await callGeminiOcr(env.GEMINI_API_KEY, body.image);
+            if (!ocrRes.ok) return Response.json({ error: ocrRes.error }, { status: 502 });
+            await logUsage(env.DB, auth.user, "ocr", "extract", 0, ocrRes.fields?.doc_type || "");
+            return Response.json(ocrRes);
+          }
 
           if (path === "/api/image-edit") {
             const prompt = (body.prompt || "").toString().trim();
@@ -726,7 +790,7 @@ export default {
           const result = await callGeminiAgent(env.GEMINI_API_KEY, contents, body.appContext || null);
           if (!result.ok) return Response.json({ error: result.error }, { status: 502 });
 
-          await logUsage(env.DB, user, "aichat", "prompt", 0, "");
+          await logUsage(env.DB, auth.user, "aichat", "prompt", 0, "");
           return Response.json({ ...result, sentUserContent: { role: "user", parts: userParts } });
         }
 
