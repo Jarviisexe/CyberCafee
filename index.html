@@ -638,7 +638,7 @@
           <button class="mini-btn" style="flex:0; padding:5px 12px;" onclick="loadVacancies()">🔄 Refresh</button>
         </div>
         <div class="vacancy-list" id="vacListBox">
-          <div class="empty-state">Loading latest Sarkari vacancies...</div>
+          <div class="empty-state">Loading latest government vacancies...</div>
         </div>
       </div>
     </div>
@@ -662,18 +662,43 @@
 
         <label class="checkbox-row">
           <input type="checkbox" id="admRequireLoginCheck" checked />
-          Require Login to open Tools
+          Require Login to access Tools
         </label>
 
         <div class="control-group mt-14">
-          <span class="control-label">Top Notice Banner (Optional)</span>
-          <input type="text" id="admNoticeInput" class="text-input" placeholder="e.g. Aaj SSC GD ka form bhara ja raha hai!" />
+          <span class="control-label">Top Banner Notice (Optional)</span>
+          <input type="text" id="admNoticeInput" class="text-input" placeholder="e.g. New SSC &amp; Railway recruitment forms are now open!" />
           <button class="btn-main btn-primary full-width mt-8" onclick="admSaveSettings()">Save Site Settings</button>
         </div>
 
+        <!-- NEW: BIG BUBBLE ALERT NOTICE POPUP MANAGER -->
         <div class="control-group mt-14">
-          <span class="step-title"><span class="step-num">02</span> Add Portal / Pinned Vacancy</span>
-          <input type="text" id="admLinkTitle" class="text-input mt-8" placeholder="Title (e.g. SSC GD 2026 Form)" />
+          <div class="section-header" style="margin-bottom:6px;">
+            <span class="step-title"><span class="step-num">02</span> 🚨 Alert Notice Popup</span>
+          </div>
+          <label class="checkbox-row" style="margin-top:2px;">
+            <input type="checkbox" id="admAlertEnabled" />
+            Show Bubble Alert Popup on Site Open
+          </label>
+          <div class="input-row mt-8">
+            <input type="text" id="admAlertTitle" class="text-input" placeholder="Alert Title (e.g. Important Update!)" />
+            <select id="admAlertType" class="select-input" style="width:128px;">
+              <option value="info">Blue Info</option>
+              <option value="update">Purple Update</option>
+              <option value="warning">Amber Notice</option>
+              <option value="urgent">Red Urgent</option>
+            </select>
+          </div>
+          <textarea id="admAlertMessage" class="admin-textarea mt-8" placeholder="Write your message, update notes, or instructions for users..."></textarea>
+          <div class="action-bar mt-8">
+            <button class="btn-main btn-purple" onclick="previewAdminAlert()">👁️ Preview</button>
+            <button class="btn-main btn-success" onclick="admSaveAlert()">📢 Publish Alert</button>
+          </div>
+        </div>
+
+        <div class="control-group mt-14">
+          <span class="step-title"><span class="step-num">03</span> Add Portal / Pinned Vacancy</span>
+          <input type="text" id="admLinkTitle" class="text-input mt-8" placeholder="Title (e.g. SSC GD 2026 Online Form)" />
           <input type="url" id="admLinkUrl" class="text-input mt-8" placeholder="https://..." />
           <div class="input-row mt-8">
             <select id="admLinkCat" class="select-input">
@@ -682,14 +707,14 @@
             </select>
             <input type="text" id="admLinkBadge" class="text-input" placeholder="Badge (e.g. NEW)" />
           </div>
-          <button class="btn-main btn-success full-width mt-8" onclick="admAddLink()">➕ Add Link</button>
+          <button class="btn-main btn-primary full-width mt-8" onclick="admAddLink()">➕ Add Link</button>
           <div id="admLinksList" class="vacancy-list mt-10"></div>
         </div>
       </aside>
 
       <div class="panel">
         <div class="section-header">
-          <span class="step-title"><span class="step-num">03</span> Registered Users &amp; Feature Stats</span>
+          <span class="step-title"><span class="step-num">04</span> Registered Users &amp; Feature Stats</span>
         </div>
         <div class="admin-table-wrap">
           <table class="admin-table">
@@ -709,7 +734,7 @@
         </div>
 
         <div class="section-header mt-14">
-          <span class="step-title"><span class="step-num">04</span> Recent Activity Log</span>
+          <span class="step-title"><span class="step-num">05</span> Recent Activity Log</span>
         </div>
         <div class="admin-table-wrap">
           <table class="admin-table">
@@ -928,7 +953,7 @@
     <div class="age-grid-wrap">
       <div class="panel">
         <div class="section-header">
-          <span class="step-title"><span class="step-num">01</span> Date of Birth (Manual Type ya Calendar)</span>
+          <span class="step-title"><span class="step-num">01</span> Date of Birth (Type Manually or Pick from Calendar)</span>
           <button class="mini-btn" style="flex:0; padding:5px 10px;" onclick="resetAgeToday()">Set Today</button>
         </div>
 
@@ -981,6 +1006,18 @@
   </section>
 </main>
 
+<!-- Big Bubble Alert Notice Popup (Controlled from Admin Panel) -->
+<div class="modal-backdrop" id="siteAlertModal" onclick="if(event.target===this) closeSiteAlertPopup()">
+  <div class="alert-bubble-card" id="siteAlertCard">
+    <button class="alert-bubble-close" type="button" onclick="closeSiteAlertPopup()">✕</button>
+    <div class="alert-bubble-orb" id="siteAlertOrb">📢</div>
+    <span class="alert-bubble-badge" id="siteAlertBadge">Announcement</span>
+    <h3 class="alert-bubble-title" id="siteAlertTitle">Important Notice</h3>
+    <div class="alert-bubble-msg" id="siteAlertMsg"></div>
+    <button class="alert-bubble-btn" type="button" onclick="closeSiteAlertPopup()">Got It</button>
+  </div>
+</div>
+
 <!-- iOS Frosted Glass 3D Coin-Flip Login / Register / Admin Modal -->
 <div class="modal-backdrop" id="authModal" onclick="if(event.target===this) closeAuthModal()">
   <div class="ios-auth-card" id="authCard">
@@ -1003,7 +1040,7 @@
       </div>
 
       <div class="ios-hint-pill" id="authHintText">
-        Apna registered Email ya 10-digit Mobile number daalein.
+        Enter your registered email address or 10-digit mobile number.
       </div>
 
       <div class="ios-field" id="authNameWrap" style="display:none;">
@@ -1016,21 +1053,21 @@
       <div class="ios-field">
         <label for="authIdInput">Email or 10-Digit Mobile</label>
         <div class="ios-input-wrap">
-          <input type="text" id="authIdInput" class="ios-input" placeholder="name@gmail.com ya 9876543210" autocomplete="username" />
+          <input type="text" id="authIdInput" class="ios-input" placeholder="name@gmail.com or 9876543210" autocomplete="username" />
         </div>
       </div>
 
       <div class="ios-field">
         <label for="authPassInput">Password</label>
         <div class="ios-input-wrap">
-          <input type="password" id="authPassInput" class="ios-input" placeholder="Min 4 characters" autocomplete="current-password" onkeydown="if(event.key==='Enter') submitAuthForm()" />
+          <input type="password" id="authPassInput" class="ios-input" placeholder="Min. 4 characters" autocomplete="current-password" onkeydown="if(event.key==='Enter') submitAuthForm()" />
           <button type="button" class="ios-eye-btn" onclick="toggleAuthPassEye()" title="Show/Hide">👁️</button>
         </div>
       </div>
 
       <div id="authErrorMsg" class="pwd-error"></div>
 
-      <button class="ios-submit-btn" id="authSubmitBtn" type="button" onclick="submitAuthForm()">🔓 Login Now</button>
+      <button class="ios-submit-btn" id="authSubmitBtn" type="button" onclick="submitAuthForm()">🔓 Sign In</button>
     </div>
   </div>
 </div>
@@ -1044,8 +1081,8 @@
     </div>
     <div class="pwd-modal-body">
       <p class="pwd-hint">
-        Ye PDF password se locked hai. Kripya password daalein.<br/>
-        <span>(e-Aadhaar tip: Naam ke pehle <strong>4 LETTERS CAPS</strong> + <strong>Birth Year</strong>, jaise <code>AYUS2002</code>)</span>
+        This PDF is password protected. Please enter the password to unlock it.<br/>
+        <span>(e-Aadhaar tip: First <strong>4 LETTERS IN CAPS</strong> + <strong>Birth Year</strong>, e.g. <code>AYUS2002</code>)</span>
       </p>
       <div class="filename-wrap mt-10">
         <input type="password" id="cpPwdInput" placeholder="Enter PDF password..." onkeydown="if(event.key==='Enter') submitPdfPassword()" />
