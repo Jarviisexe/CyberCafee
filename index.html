@@ -1,810 +1,1111 @@
-const TOOL_DECLARATIONS = [
-  {
-    name: "open_tool",
-    description: "Switch to a specific tool tab in DocStudio Pro.",
-    parameters: {
-      type: "OBJECT",
-      properties: {
-        tab: {
-          type: "STRING",
-          enum: ["homeTab", "cardPrintTab", "aadhaarTab", "passportTab", "multiTab", "resizeTab", "ageTab", "ocrTab", "pdfSplitTab", "vacancyTab", "adminTab"]
-        }
-      },
-      required: ["tab"]
-    }
-  },
-  {
-    name: "process_chat_photo",
-    description: "Edit or process the current photo in chat (enhance, remove background, change background color, crop, rotate, flip, sharpen, blur, B&W, compress to KB, convert to PDF, or paid AI generation).",
-    parameters: {
-      type: "OBJECT",
-      properties: {
-        operation: {
-          type: "STRING",
-          enum: ["enhance", "remove_bg", "bw", "bright", "contrast", "sharpen", "blur", "rotate90", "rotate180", "fliph", "flipv", "crop_passport", "crop_square", "compress_kb", "to_pdf", "ai_edit"]
-        },
-        bg_color: { type: "STRING" },
-        target_kb: { type: "INTEGER" },
-        prompt: { type: "STRING" }
-      },
-      required: ["operation"]
-    }
-  },
-  {
-    name: "setup_passport_sheet",
-    description: "Configure and populate the Passport Photo Studio A4 sheet (1.2x1.5 inch at 300 DPI).",
-    parameters: {
-      type: "OBJECT",
-      properties: {
-        mode: { type: "INTEGER", description: "1 = Person (6/row), 2 = 2 Person (3+3), 3 = Multiperson (2+2+2)" },
-        rows: { type: "INTEGER", description: "1 to 6 rows on A4" },
-        person_slot: { type: "INTEGER", description: "1 to 5" },
-        border: { type: "STRING", enum: ["black3", "black1", "double", "none"] },
-        tone: { type: "STRING", enum: ["none", "bright", "warm", "bw"] },
-        load_chat_photo: { type: "BOOLEAN" },
-        download_jpg: { type: "BOOLEAN" },
-        print_sheet: { type: "BOOLEAN" },
-        clear_all: { type: "BOOLEAN" }
-      }
-    }
-  },
-  {
-    name: "setup_aadhaar_sheet",
-    description: "Control the Aadhaar (A4) Front & Back scan tool.",
-    parameters: {
-      type: "OBJECT",
-      properties: {
-        target_side: { type: "STRING", enum: ["front", "back"] },
-        filter: { type: "STRING", enum: ["magic", "bw", "bright", "original"] },
-        size: { type: "STRING", enum: ["small", "medium", "large"] },
-        show_border: { type: "BOOLEAN" },
-        load_chat_photo: { type: "BOOLEAN" },
-        swap_sides: { type: "BOOLEAN" },
-        clear_all: { type: "BOOLEAN" },
-        export_type: { type: "STRING", enum: ["none", "pdf", "jpg", "print", "multipage"] }
-      }
-    }
-  },
-  {
-    name: "setup_card_print",
-    description: "Control the Card Print (PDF / Joint e-Aadhaar) A4 tool.",
-    parameters: {
-      type: "OBJECT",
-      properties: {
-        card_count: { type: "INTEGER" },
-        card_mode: { type: "STRING", enum: ["joint", "single"] },
-        border_enabled: { type: "BOOLEAN" },
-        load_chat_photo: { type: "BOOLEAN" },
-        export_type: { type: "STRING", enum: ["none", "pdf", "jpg", "print", "multipage"] }
-      }
-    }
-  },
-  {
-    name: "resize_document",
-    description: "Open PDF/JPG Resize tool, load current chat photo, set target size & format & filename, compress it, and optionally download.",
-    parameters: {
-      type: "OBJECT",
-      properties: {
-        target_size: { type: "NUMBER" },
-        unit: { type: "STRING", enum: ["KB", "MB"] },
-        format: { type: "STRING", enum: ["jpg", "pdf", "png"] },
-        filename: { type: "STRING" },
-        load_chat_photo: { type: "BOOLEAN" },
-        download: { type: "BOOLEAN" }
-      }
-    }
-  },
-  {
-    name: "manage_multipage",
-    description: "Add current chat photo or Aadhaar sheet to Multi-Page A4 builder, set filter, or export.",
-    parameters: {
-      type: "OBJECT",
-      properties: {
-        load_chat_photo: { type: "BOOLEAN" },
-        add_aadhaar: { type: "BOOLEAN" },
-        filter: { type: "STRING", enum: ["magic", "bw", "bright", "original"] },
-        export_type: { type: "STRING", enum: ["none", "pdf", "jpg", "print"] },
-        clear_all: { type: "BOOLEAN" }
-      }
-    }
-  },
-  {
-    name: "calculate_age",
-    description: "Open Age Calculator and compute exact age from DOB.",
-    parameters: {
-      type: "OBJECT",
-      properties: {
-        dob: { type: "STRING" },
-        target_date: { type: "STRING" }
-      },
-      required: ["dob"]
-    }
-  }
-];
-
-function buildSystemPrompt(appContext) {
-  const ctxLine = appContext ? `\nLive App Context: ${JSON.stringify(appContext)}` : "";
-  return `You are Gemini AI inside DocStudio Pro — you have FULL autonomous control over the website's tools via function calling, AND you are also a complete general-purpose AI assistant.
-
-Behavior Guidelines:
-1) Understand short Indian/Hinglish commands naturally from context:
-   - If user uploaded a photo (hasChatImage=true) and types "6" or "6 photo" -> setup_passport_sheet({ mode: 1, rows: 1, load_chat_photo: true }).
-   - "12" -> setup_passport_sheet({ mode: 1, rows: 2, load_chat_photo: true }).
-   - "3+3" or "2 person" -> setup_passport_sheet({ mode: 2, rows: 1, load_chat_photo: true }).
-   - "2+2+2" or "3 person" -> setup_passport_sheet({ mode: 3, rows: 1, load_chat_photo: true }).
-   - For "enhance", "clean", "HD", "clear", "Remini", ALWAYS call process_chat_photo with operation="enhance" (never ai_edit).
-2) Never pretend to perform a tool action in text without calling the tool function.
-3) For general questions (coding, GK, applications, job details, translation, etc.), answer thoroughly without calling tools.
-4) Match the user's language (Hinglish, Hindi, or English).${ctxLine}`;
-}
-
-// ---------------- D1 AUTO SCHEMA & CRYPTO AUTH ----------------
-const SESSION_HOURS = 12; // Stays logged in for 12 hours (well over 2 hours!)
-let schemaReady = false;
-
-async function ensureSchema(db) {
-  if (schemaReady || !db) return;
-  await db.batch([
-    db.prepare(`CREATE TABLE IF NOT EXISTS users (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT NOT NULL,
-      identifier TEXT UNIQUE NOT NULL,
-      password_hash TEXT NOT NULL,
-      role TEXT NOT NULL DEFAULT 'user',
-      status TEXT NOT NULL DEFAULT 'active',
-      photos_count INTEGER NOT NULL DEFAULT 0,
-      last_active TEXT,
-      created_at TEXT NOT NULL
-    )`),
-    db.prepare(`CREATE TABLE IF NOT EXISTS usage_logs (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      user_id INTEGER,
-      user_label TEXT,
-      feature TEXT NOT NULL,
-      action TEXT NOT NULL,
-      photos_added INTEGER NOT NULL DEFAULT 0,
-      meta TEXT,
-      created_at TEXT NOT NULL
-    )`),
-    db.prepare(`CREATE TABLE IF NOT EXISTS custom_links (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      title TEXT NOT NULL,
-      url TEXT NOT NULL,
-      category TEXT NOT NULL DEFAULT 'portal',
-      badge TEXT DEFAULT '',
-      created_at TEXT NOT NULL
-    )`),
-    db.prepare(`CREATE TABLE IF NOT EXISTS settings (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL
-    )`)
-  ]);
-
-  // Default: Registration/Login REQUIRED ('1')
-  const reqSetting = await db.prepare("SELECT value FROM settings WHERE key = 'require_login'").first();
-  if (!reqSetting) {
-    await db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('require_login', '1')").run();
-  }
-
-  const linkCount = await db.prepare("SELECT COUNT(*) as c FROM custom_links").first();
-  if (!linkCount || linkCount.c === 0) {
-    const now = new Date().toISOString();
-    const defaults = [
-      ["Sarkari Result", "https://www.sarkariresult.com/", "portal", "JOBS"],
-      ["SSC Official", "https://ssc.gov.in/", "portal", "EXAM"],
-      ["UIDAI Aadhaar", "https://myaadhaar.uidai.gov.in/", "portal", "AADHAAR"],
-      ["PAN NSDL", "https://www.onlineservices.nsdl.com/paam/endUserRegisterContact.html", "portal", "PAN"],
-      ["Voter Portal", "https://voters.eci.gov.in/", "portal", "EPIC"],
-      ["DigiLocker", "https://www.digilocker.gov.in/", "portal", "DOCS"],
-      ["NCS Govt Jobs", "https://www.ncs.gov.in/", "portal", "GOVT"],
-      ["Parivahan DL", "https://parivahan.gov.in/", "portal", "DL/RC"]
-    ];
-    await db.batch(
-      defaults.map(([title, url, category, badge]) =>
-        db.prepare("INSERT INTO custom_links (title, url, category, badge, created_at) VALUES (?, ?, ?, ?, ?)").bind(title, url, category, badge, now)
-      )
-    );
-  }
-  schemaReady = true;
-}
-
-// Normalize email or Indian phone number cleanly so "no user found" never happens
-function normalizeIdentifier(raw) {
-  let s = (raw || "").toString().trim().toLowerCase().replace(/\s+/g, "");
-  if (!s) return "";
-  if (!s.includes("@")) {
-    const digits = s.replace(/[^\d]/g, "");
-    if (digits.length === 12 && digits.startsWith("91")) return digits.slice(2);
-    if (digits.length === 11 && digits.startsWith("0")) return digits.slice(1);
-    if (digits.length === 10) return digits;
-  }
-  return s;
-}
-
-const toHex = (buf) => Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
-const fromHex = (hex) => new Uint8Array((hex.match(/.{1,2}/g) || []).map((b) => parseInt(b, 16)));
-const b64u = (str) => btoa(unescape(encodeURIComponent(str))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-const unb64u = (str) => decodeURIComponent(escape(atob(str.replace(/-/g, "+").replace(/_/g, "/"))));
-
-async function hashPassword(password) {
-  const salt = crypto.getRandomValues(new Uint8Array(16));
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
-  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations: 100000, hash: "SHA-256" }, key, 256);
-  return `${toHex(salt)}:${toHex(bits)}`;
-}
-
-async function verifyPassword(password, stored) {
-  const [saltHex, hashHex] = (stored || "").split(":");
-  if (!saltHex || !hashHex) return false;
-  const salt = fromHex(saltHex);
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
-  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations: 100000, hash: "SHA-256" }, key, 256);
-  const computed = toHex(bits);
-  if (computed.length !== hashHex.length) return false;
-  let diff = 0;
-  for (let i = 0; i < computed.length; i++) diff |= computed.charCodeAt(i) ^ hashHex.charCodeAt(i);
-  return diff === 0;
-}
-
-async function getHmacKey(env) {
-  const raw = `docstudio-jwt-v2:${env.JWT_SECRET || env.GEMINI_API_KEY || "docstudio-static-key"}`;
-  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw));
-  return crypto.subtle.importKey("raw", hash, { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
-}
-
-async function signToken(payload, env) {
-  const exp = Date.now() + SESSION_HOURS * 3600 * 1000;
-  const data = b64u(JSON.stringify({ ...payload, exp }));
-  const key = await getHmacKey(env);
-  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(data));
-  const sigStr = btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-  return `${data}.${sigStr}`;
-}
-
-async function verifyToken(token, env) {
-  try {
-    const [data, sigStr] = (token || "").split(".");
-    if (!data || !sigStr) return null;
-    const key = await getHmacKey(env);
-    const sigBin = Uint8Array.from(atob(sigStr.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
-    const ok = await crypto.subtle.verify("HMAC", key, sigBin, new TextEncoder().encode(data));
-    if (!ok) return null;
-    const payload = JSON.parse(unb64u(data));
-    if (!payload.exp || payload.exp < Date.now()) return null;
-    return payload;
-  } catch {
-    return null;
-  }
-}
-
-function extractRequestToken(request) {
-  const auth = request.headers.get("Authorization") || "";
-  if (auth.startsWith("Bearer ")) return auth.slice(7).trim();
-  const cookie = request.headers.get("Cookie") || "";
-  const match = cookie.match(/(?:^|;\s*)docstudio_token=([^;]+)/);
-  return match ? decodeURIComponent(match[1]) : "";
-}
-
-async function getAuthContext(request, env) {
-  const token = extractRequestToken(request);
-  if (!token) return { user: null, tokenSent: false, tokenInvalid: false };
-  const payload = await verifyToken(token, env);
-  if (!payload || !payload.uid || !env.DB) return { user: null, tokenSent: true, tokenInvalid: true };
-  await ensureSchema(env.DB);
-  const user = await env.DB.prepare(
-    "SELECT id, name, identifier, role, status, photos_count, last_active, created_at FROM users WHERE id = ?"
-  ).bind(payload.uid).first();
-  if (!user || user.status === "blocked") return { user: null, tokenSent: true, tokenInvalid: true };
-  return { user, tokenSent: true, tokenInvalid: false };
-}
-
-async function isLoginRequired(db) {
-  if (!db) return true;
-  await ensureSchema(db);
-  const row = await db.prepare("SELECT value FROM settings WHERE key = 'require_login'").first();
-  return row ? row.value !== "0" : true;
-}
-
-// ---------------- GEMINI CALLS ----------------
-async function callGeminiAgent(apiKey, contents, appContext) {
-  const models = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
-  let lastError = "Gemini request failed";
-
-  for (const model of models) {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: buildSystemPrompt(appContext) }] },
-        tools: [{ functionDeclarations: TOOL_DECLARATIONS }],
-        contents
-      })
-    });
-
-    const data = await res.json().catch(() => ({}));
-    const candidateContent = data?.candidates?.[0]?.content;
-    if (res.ok && candidateContent?.parts) {
-      const functionCalls = [];
-      let text = "";
-      for (const part of candidateContent.parts) {
-        if (part.functionCall) functionCalls.push(part.functionCall);
-        else if (part.text) text += part.text;
-      }
-      return { ok: true, text: text.trim(), functionCalls, modelContent: candidateContent, model };
-    }
-
-    lastError = data?.error?.message || `HTTP ${res.status}`;
-    if (res.status !== 404 && res.status !== 503) break;
-  }
-  return { ok: false, error: lastError };
-}
-
-async function callGeminiOcr(apiKey, image) {
-  const prompt = `Extract ALL readable text and structured fields from this document/image accurately.
-Return ONLY valid JSON with these keys (use "" if not found):
-{
-  "doc_type": "e.g. Aadhaar Card / PAN Card / Marksheet / Voter ID / Document",
-  "name": "",
-  "father_or_husband_name": "",
-  "dob": "",
-  "gender": "",
-  "id_number": "",
-  "mobile": "",
-  "address": "",
-  "pincode": "",
-  "full_text": "complete extracted text line by line"
-}`;
-
-  const models = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
-  let lastError = "OCR failed";
-
-  for (const model of models) {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-      body: JSON.stringify({
-        contents: [{
-          role: "user",
-          parts: [
-            { inlineData: { mimeType: image.mimeType, data: image.data } },
-            { text: prompt }
-          ]
-        }]
-      })
-    });
-
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data?.candidates?.[0]?.content?.parts) {
-      const raw = data.candidates[0].content.parts.map((p) => p.text || "").join("").trim();
-      const cleaned = raw.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
-      try {
-        return { ok: true, fields: JSON.parse(cleaned), raw };
-      } catch {
-        return { ok: true, fields: { doc_type: "Document", full_text: raw }, raw };
-      }
-    }
-    lastError = data?.error?.message || `HTTP ${res.status}`;
-    if (res.status !== 404 && res.status !== 503) break;
-  }
-  return { ok: false, error: lastError };
-}
-
-async function callGeminiImage(apiKey, prompt, image) {
-  const models = ["gemini-nano-banana-2.1", "gemini-3.1-flash-lite-image", "gemini-3.1-flash-image"];
-  let lastError = "Image generation failed";
-  let lastStatus = 500;
-  const parts = [];
-  if (image?.data && image?.mimeType) parts.push({ inlineData: { mimeType: image.mimeType, data: image.data } });
-  parts.push({ text: prompt });
-
-  for (const model of models) {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-      body: JSON.stringify({
-        contents: [{ role: "user", parts }],
-        generationConfig: { responseModalities: ["TEXT", "IMAGE"] }
-      })
-    });
-
-    const data = await res.json().catch(() => ({}));
-    lastStatus = res.status;
-    if (res.ok && data?.candidates?.[0]?.content?.parts) {
-      let outImage = null, outText = "";
-      for (const p of data.candidates[0].content.parts) {
-        if (p.inlineData?.data) outImage = { mimeType: p.inlineData.mimeType || "image/png", data: p.inlineData.data };
-        else if (p.text) outText += p.text;
-      }
-      if (outImage) return { ok: true, image: outImage, text: outText.trim(), model };
-    }
-    lastError = data?.error?.message || `HTTP ${res.status}`;
-    if (res.status === 429 || res.status === 403) return { ok: false, billingRequired: true, status: res.status, error: lastError };
-    if (res.status !== 404 && res.status !== 503) break;
-  }
-  return { ok: false, billingRequired: lastStatus === 429, error: lastError };
-}
-
-// ---------------- LIVE SARKARI VACANCY RSS ----------------
-let vacancyCache = { ts: 0, items: [] };
-
-async function fetchLiveVacancies() {
-  if (Date.now() - vacancyCache.ts < 15 * 60 * 1000 && vacancyCache.items.length) {
-    return vacancyCache.items;
-  }
-  try {
-    const rssUrl = "https://news.google.com/rss/search?q=Sarkari+Vacancy+OR+Govt+Job+Recruitment+Online+Form+India&hl=en-IN&gl=IN&ceid=IN:en";
-    const res = await fetch(rssUrl, { headers: { "User-Agent": "Mozilla/5.0" } });
-    if (!res.ok) return vacancyCache.items;
-    const xml = await res.text();
-    const items = [];
-    const itemRegex = /<item>([\s\S]*?)<\/item>/gi;
-    let m;
-    while ((m = itemRegex.exec(xml)) !== null && items.length < 24) {
-      const block = m[1];
-      const getTag = (tag) => {
-        const tm = block.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`, "i"));
-        return tm ? tm[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").trim() : "";
-      };
-      const title = getTag("title").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
-      const link = getTag("link");
-      const pubDate = getTag("pubDate");
-      const source = getTag("source") || "Govt Job News";
-      if (title && link) {
-        items.push({ title, url: link, source, date: pubDate ? pubDate.slice(0, 16) : "Latest" });
-      }
-    }
-    if (items.length) vacancyCache = { ts: Date.now(), items };
-    return items;
-  } catch {
-    return vacancyCache.items;
-  }
-}
-
-async function logUsage(db, user, feature, action, photosAdded = 0, meta = "") {
-  if (!db) return;
-  try {
-    await ensureSchema(db);
-    const now = new Date().toISOString();
-    const uid = user ? user.id : null;
-    const ulabel = user ? `${user.name} (${user.identifier})` : "Guest";
-    await db.prepare(
-      "INSERT INTO usage_logs (user_id, user_label, feature, action, photos_added, meta, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
-    ).bind(uid, ulabel, feature, action, photosAdded || 0, meta || "", now).run();
-
-    if (user) {
-      await db.prepare(
-        "UPDATE users SET photos_count = photos_count + ?, last_active = ? WHERE id = ?"
-      ).bind(photosAdded || 0, now, user.id).run();
-    }
-  } catch {}
-}
-
-export default {
-  async fetch(request, env) {
-    const url = new URL(request.url);
-    const path = url.pathname;
-
-    if (path.startsWith("/api/")) {
-      if (request.method === "OPTIONS") {
-        return new Response(null, {
-          status: 204,
-          headers: {
-            "Access-Control-Allow-Origin": "*",
-            "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
-            "Access-Control-Allow-Headers": "Content-Type, Authorization"
-          }
-        });
-      }
-
-      try {
-        // ---- BOOTSTRAP (User + Sliding 12h Token Refresh + HasAdmin + RequireLogin) ----
-        if (path === "/api/public/bootstrap" && request.method === "GET") {
-          if (!env.DB) return Response.json({ links: [], requireLogin: true, hasAdmin: false, notice: "", user: null });
-          await ensureSchema(env.DB);
-          const links = await env.DB.prepare("SELECT id, title, url, category, badge FROM custom_links ORDER BY id DESC").all();
-          const reqLogin = await isLoginRequired(env.DB);
-          const notice = await env.DB.prepare("SELECT value FROM settings WHERE key = 'notice_text'").first();
-          const adminCount = await env.DB.prepare("SELECT COUNT(*) as c FROM users WHERE role = 'admin'").first();
-          const auth = await getAuthContext(request, env);
-
-          let refreshedToken = null;
-          if (auth.user) {
-            refreshedToken = await signToken({ uid: auth.user.id, role: auth.user.role }, env);
-          }
-
-          return Response.json({
-            links: links.results || [],
-            requireLogin: reqLogin,
-            hasAdmin: Boolean(adminCount && adminCount.c > 0),
-            notice: notice?.value || "",
-            user: auth.user,
-            tokenInvalid: auth.tokenInvalid,
-            refreshedToken
-          });
-        }
-
-        // ---- LIVE VACANCY FEED ----
-        if (path === "/api/vacancies" && request.method === "GET") {
-          const live = await fetchLiveVacancies();
-          let pinned = [], portals = [];
-          if (env.DB) {
-            await ensureSchema(env.DB);
-            const allLinks = await env.DB.prepare("SELECT id, title, url, category, badge FROM custom_links ORDER BY id DESC").all();
-            const rows = allLinks.results || [];
-            pinned = rows.filter((r) => r.category === "vacancy");
-            portals = rows.filter((r) => r.category !== "vacancy");
-          }
-          return Response.json({ live, pinned, portals });
-        }
-
-        // ---- AUTH: REGISTER (Reliable D1 Write + Instant Auto-Login) ----
-        if (path === "/api/auth/register" && request.method === "POST") {
-          if (!env.DB) return Response.json({ error: "Cloudflare D1 Database (DB) bound nahi hai." }, { status: 500 });
-          await ensureSchema(env.DB);
-          const body = await request.json();
-          const name = (body.name || "").trim();
-          const rawId = (body.identifier || "").trim().toLowerCase();
-          const identifier = normalizeIdentifier(rawId);
-          const password = (body.password || "").toString().trim();
-
-          if (!name || !identifier || password.length < 4) {
-            return Response.json({ error: "Name, Email/Mobile aur kam se kam 4-character Password daalein." }, { status: 400 });
-          }
-
-          const existing = await env.DB.prepare(
-            "SELECT id FROM users WHERE identifier = ? OR lower(trim(identifier)) = ?"
-          ).bind(identifier, rawId).first();
-          if (existing) {
-            return Response.json({ error: "Ye Email / Mobile pehle se registered hai. Seedha Login karein!" }, { status: 409 });
-          }
-
-          const adminCount = await env.DB.prepare("SELECT COUNT(*) as c FROM users WHERE role = 'admin'").first();
-          const role = !adminCount || adminCount.c === 0 ? "admin" : "user";
-          const pwHash = await hashPassword(password);
-          const now = new Date().toISOString();
-
-          await env.DB.prepare(
-            "INSERT INTO users (name, identifier, password_hash, role, status, photos_count, last_active, created_at) VALUES (?, ?, ?, ?, 'active', 0, ?, ?)"
-          ).bind(name, identifier, pwHash, role, now, now).run();
-
-          // Always read back by normalized identifier (never rely on last_row_id)
-          const user = await env.DB.prepare(
-            "SELECT id, name, identifier, role, status, photos_count, created_at FROM users WHERE identifier = ?"
-          ).bind(identifier).first();
-
-          if (!user) {
-            return Response.json({ error: "Registration save nahi ho paya, dobara try karein." }, { status: 500 });
-          }
-
-          const token = await signToken({ uid: user.id, role: user.role }, env);
-          return Response.json({ ok: true, token, user });
-        }
-
-        // ---- AUTH: LOGIN (User Login OR Separate Admin Login) ----
-        if (path === "/api/auth/login" && request.method === "POST") {
-          if (!env.DB) return Response.json({ error: "Cloudflare D1 Database (DB) bound nahi hai." }, { status: 500 });
-          await ensureSchema(env.DB);
-          const body = await request.json();
-          const rawId = (body.identifier || "").trim().toLowerCase();
-          const identifier = normalizeIdentifier(rawId);
-          const password = (body.password || "").toString().trim();
-          const adminOnly = Boolean(body.adminOnly);
-
-          if (!identifier || !password) {
-            return Response.json({ error: "Email/Mobile aur Password dono daalein." }, { status: 400 });
-          }
-
-          const userRow = await env.DB.prepare(
-            "SELECT * FROM users WHERE identifier = ? OR lower(trim(identifier)) = ? LIMIT 1"
-          ).bind(identifier, rawId).first();
-
-          if (!userRow) {
-            return Response.json({ error: "Account nahi mila. Kripya pehle Register karein." }, { status: 401 });
-          }
-          if (userRow.status === "blocked") {
-            return Response.json({ error: "Aapka account Admin ne block kiya hua hai." }, { status: 403 });
-          }
-
-          const valid = await verifyPassword(password, userRow.password_hash);
-          if (!valid) {
-            return Response.json({ error: "Galat Password! Dobara check karein." }, { status: 401 });
-          }
-
-          if (adminOnly && userRow.role !== "admin") {
-            return Response.json({ error: "Ye normal User account hai, Admin account nahi! User Login tab use karein." }, { status: 403 });
-          }
-
-          const now = new Date().toISOString();
-          await env.DB.prepare("UPDATE users SET last_active = ? WHERE id = ?").bind(now, userRow.id).run();
-          const token = await signToken({ uid: userRow.id, role: userRow.role }, env);
-
-          return Response.json({
-            ok: true,
-            token,
-            user: {
-              id: userRow.id,
-              name: userRow.name,
-              identifier: userRow.identifier,
-              role: userRow.role,
-              status: userRow.status,
-              photos_count: userRow.photos_count
-            }
-          });
-        }
-
-        // ---- TRACK USAGE ----
-        if (path === "/api/track" && request.method === "POST") {
-          if (!env.DB) return Response.json({ ok: true });
-          const auth = await getAuthContext(request, env);
-          const body = await request.json().catch(() => ({}));
-          await logUsage(
-            env.DB,
-            auth.user,
-            String(body.feature || "unknown").slice(0, 40),
-            String(body.action || "use").slice(0, 40),
-            Math.max(0, parseInt(body.photos || 0, 10) || 0),
-            String(body.meta || "").slice(0, 120)
-          );
-          return Response.json({ ok: true });
-        }
-
-        // ---- ADMIN ROUTES ----
-        if (path.startsWith("/api/admin/")) {
-          const auth = await getAuthContext(request, env);
-          if (!auth.user || auth.user.role !== "admin") {
-            return Response.json({ error: "Admin access required" }, { status: 403 });
-          }
-          await ensureSchema(env.DB);
-
-          if (path === "/api/admin/overview" && request.method === "GET") {
-            const usersRes = await env.DB.prepare("SELECT id, name, identifier, role, status, photos_count, last_active, created_at FROM users ORDER BY id DESC").all();
-            const featureRes = await env.DB.prepare(
-              "SELECT user_id, feature, COUNT(*) as uses, SUM(photos_added) as photos FROM usage_logs GROUP BY user_id, feature"
-            ).all();
-            const totals = await env.DB.prepare(
-              "SELECT COUNT(*) as total_actions, COALESCE(SUM(photos_added), 0) as total_photos FROM usage_logs"
-            ).first();
-            const recent = await env.DB.prepare(
-              "SELECT id, user_label, feature, action, photos_added, meta, created_at FROM usage_logs ORDER BY id DESC LIMIT 40"
-            ).all();
-            const links = await env.DB.prepare("SELECT id, title, url, category, badge FROM custom_links ORDER BY id DESC").all();
-            const reqLogin = await isLoginRequired(env.DB);
-            const notice = await env.DB.prepare("SELECT value FROM settings WHERE key = 'notice_text'").first();
-
-            return Response.json({
-              users: usersRes.results || [],
-              featureStats: featureRes.results || [],
-              totals: totals || { total_actions: 0, total_photos: 0 },
-              recent: recent.results || [],
-              links: links.results || [],
-              requireLogin: reqLogin,
-              notice: notice?.value || ""
-            });
-          }
-
-          if (path === "/api/admin/user-action" && request.method === "POST") {
-            const body = await request.json();
-            const targetId = parseInt(body.userId, 10);
-            if (!targetId) return Response.json({ error: "Invalid userId" }, { status: 400 });
-            if (targetId === auth.user.id && (body.action === "block" || body.action === "delete")) {
-              return Response.json({ error: "Khud ko block/delete nahi kar sakte." }, { status: 400 });
-            }
-            if (body.action === "block") {
-              await env.DB.prepare("UPDATE users SET status = 'blocked' WHERE id = ?").bind(targetId).run();
-            } else if (body.action === "unblock") {
-              await env.DB.prepare("UPDATE users SET status = 'active' WHERE id = ?").bind(targetId).run();
-            } else if (body.action === "make_admin") {
-              await env.DB.prepare("UPDATE users SET role = 'admin' WHERE id = ?").bind(targetId).run();
-            } else if (body.action === "delete") {
-              await env.DB.prepare("DELETE FROM users WHERE id = ?").bind(targetId).run();
-            }
-            return Response.json({ ok: true });
-          }
-
-          if (path === "/api/admin/settings" && request.method === "POST") {
-            const body = await request.json();
-            if (typeof body.requireLogin === "boolean") {
-              await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('require_login', ?)").bind(body.requireLogin ? "1" : "0").run();
-            }
-            if (typeof body.notice === "string") {
-              await env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('notice_text', ?)").bind(body.notice.trim()).run();
-            }
-            return Response.json({ ok: true });
-          }
-
-          if (path === "/api/admin/links" && request.method === "POST") {
-            const body = await request.json();
-            const title = (body.title || "").trim();
-            const linkUrl = (body.url || "").trim();
-            const category = body.category === "vacancy" ? "vacancy" : "portal";
-            const badge = (body.badge || "").trim().slice(0, 12);
-            if (!title || !linkUrl.startsWith("http")) {
-              return Response.json({ error: "Valid Title aur https:// URL daalein." }, { status: 400 });
-            }
-            await env.DB.prepare(
-              "INSERT INTO custom_links (title, url, category, badge, created_at) VALUES (?, ?, ?, ?, ?)"
-            ).bind(title, linkUrl, category, badge, new Date().toISOString()).run();
-            return Response.json({ ok: true });
-          }
-
-          if (path === "/api/admin/links" && request.method === "DELETE") {
-            const id = parseInt(url.searchParams.get("id") || "0", 10);
-            if (id) await env.DB.prepare("DELETE FROM custom_links WHERE id = ?").bind(id).run();
-            return Response.json({ ok: true });
-          }
-        }
-
-        // ---- PROTECTED AI ROUTES (OCR, CHAT, IMAGE EDIT) ----
-        if (path === "/api/ocr" || path === "/api/chat" || path === "/api/image-edit") {
-          if (request.method !== "POST") return Response.json({ error: "Method not allowed" }, { status: 405 });
-          const auth = await getAuthContext(request, env);
-          if (await isLoginRequired(env.DB) && !auth.user) {
-            return Response.json({ error: "Kripya pehle Register ya Login karein.", authRequired: true }, { status: 401 });
-          }
-          if (!env.GEMINI_API_KEY) return Response.json({ error: "GEMINI_API_KEY missing" }, { status: 500 });
-
-          const body = await request.json();
-
-          if (path === "/api/ocr") {
-            if (!body.image?.data) return Response.json({ error: "Image required" }, { status: 400 });
-            const ocrRes = await callGeminiOcr(env.GEMINI_API_KEY, body.image);
-            if (!ocrRes.ok) return Response.json({ error: ocrRes.error }, { status: 502 });
-            await logUsage(env.DB, auth.user, "ocr", "extract", 0, ocrRes.fields?.doc_type || "");
-            return Response.json(ocrRes);
-          }
-
-          if (path === "/api/image-edit") {
-            const prompt = (body.prompt || "").toString().trim();
-            if (!prompt) return Response.json({ error: "Prompt required" }, { status: 400 });
-            const imgRes = await callGeminiImage(env.GEMINI_API_KEY, prompt, body.image || null);
-            if (!imgRes.ok) return Response.json(imgRes, { status: imgRes.billingRequired ? 200 : 502 });
-            return Response.json(imgRes);
-          }
-
-          if (Array.isArray(body.agentContents) && body.agentContents.length) {
-            const result = await callGeminiAgent(env.GEMINI_API_KEY, body.agentContents, body.appContext || null);
-            if (!result.ok) return Response.json({ error: result.error }, { status: 502 });
-            return Response.json(result);
-          }
-
-          const history = Array.isArray(body.history) ? body.history.slice(-10) : [];
-          const message = (body.message || "").toString().trim();
-          const image = body.image || null;
-          if (!message && !image) return Response.json({ error: "Message or image required" }, { status: 400 });
-
-          const contents = [];
-          for (const h of history) {
-            if (h && (h.role === "user" || h.role === "model") && h.text) {
-              contents.push({ role: h.role, parts: [{ text: String(h.text).slice(0, 4000) }] });
-            }
-          }
-
-          const userParts = [];
-          if (image?.data && image?.mimeType) userParts.push({ inlineData: { mimeType: image.mimeType, data: image.data } });
-          userParts.push({ text: message || "Analyze this image and help me." });
-
-          if (contents.length && contents[contents.length - 1].role === "user") {
-            contents[contents.length - 1].parts.push(...userParts);
-          } else {
-            contents.push({ role: "user", parts: userParts });
-          }
-
-          const result = await callGeminiAgent(env.GEMINI_API_KEY, contents, body.appContext || null);
-          if (!result.ok) return Response.json({ error: result.error }, { status: 502 });
-
-          await logUsage(env.DB, auth.user, "aichat", "prompt", 0, "");
-          return Response.json({ ...result, sentUserContent: { role: "user", parts: userParts } });
-        }
-
-        return Response.json({ error: "Unknown API route" }, { status: 404 });
-      } catch (err) {
-        return Response.json({ error: err.message || "Server error" }, { status: 500 });
-      }
-    }
-
-    return env.ASSETS.fetch(request);
-  }
-};
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DocStudio Pro — Dark SaaS Print & Document Suite</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <link rel="stylesheet" href="css/chatbot.css" />
+  <link rel="stylesheet" href="css/extras.css" />
+</head>
+<body>
+
+<header class="app-header">
+  <div class="brand" onclick="switchTab('homeTab')" style="cursor:pointer;">
+    <div class="brand-logo" aria-hidden="true">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <polygon points="12 2 2 7 12 12 22 7 12 2"/>
+        <polyline points="2 17 12 22 22 17"/>
+        <polyline points="2 12 12 17 22 12"/>
+      </svg>
+    </div>
+    <div class="brand-text">
+      <h1>DocStudio Pro</h1>
+    </div>
+    <span class="creator-badge" title="Created by Ayush Xw'D ❤️" onclick="event.stopPropagation()">
+      <span class="creator-led-text">✨ Created by Ayush Xw'D ❤️</span>
+    </span>
+  </div>
+
+  <nav class="top-nav" role="navigation">
+    <button class="nav-link tab-btn active" data-tab="homeTab" onclick="switchTab('homeTab', this)">Home</button>
+    <button class="nav-link" onclick="switchTab('homeTab'); document.getElementById('popularToolsSec').scrollIntoView({behavior:'smooth'});">Popular Tools</button>
+    <button class="nav-link" onclick="switchTab('vacancyTab')">Sarkari Jobs</button>
+    <button class="nav-ai-btn" id="navAiBtn" type="button">✨ AI Chat</button>
+    <button class="nav-auth-btn" id="navAuthBtn" type="button" onclick="onNavAuthClick()">👤 Login</button>
+    <button class="nav-admin-btn" id="navAdminBtn" type="button" onclick="onNavAdminClick()">🛡️ Admin Login</button>
+    <span class="nav-pill">300 DPI</span>
+  </nav>
+</header>
+
+<main class="container">
+  <div class="site-notice-bar" id="siteNoticeBar"></div>
+
+  <!-- HOMEPAGE: BENTO CARD GRID -->
+  <section id="homeTab" class="tab-view active">
+    <div class="bento-section" id="popularToolsSec">
+      <h2 class="bento-title">Popular Tools</h2>
+      <div class="bento-grid">
+        <div class="bento-card bento-main-card" onclick="switchTab('cardPrintTab')">
+          <span class="bento-main-badge">MAIN</span>
+          <div class="bento-icon">
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/><path d="M12 10v9"/><path d="M6 15h3"/></svg>
+          </div>
+          <h3>Card Print (PDF)</h3>
+          <p>Unlock password e-Aadhaar PDF, auto-crop bottom scissor card (1–3 cards on A4) &amp; resize borders.</p>
+        </div>
+
+        <div class="bento-card" onclick="switchTab('aadhaarTab')">
+          <div class="bento-icon">
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M14 9h4M14 13h4M7 16h10"/></svg>
+          </div>
+          <h3>Aadhaar (A4)</h3>
+          <p>Scan Front &amp; Back card photos, apply CamScanner / B&amp;W Xerox filter &amp; align cleanly on A4.</p>
+        </div>
+
+        <div class="bento-card" onclick="switchTab('passportTab')">
+          <div class="bento-icon">
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+          </div>
+          <h3>Passport Photo</h3>
+          <p>Create 1.2"×1.5" A4 passport sheets at 300 DPI — Person (1–5), 2 Person (3+3) &amp; Multiperson (2+2+2).</p>
+        </div>
+
+        <div class="bento-card" onclick="switchTab('pdfSplitTab')">
+          <span class="bento-main-badge" style="background:linear-gradient(135deg,#06b6d4,#3b82f6);">NEW</span>
+          <div class="bento-icon">
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
+          </div>
+          <h3>PDF Split &amp; Merge</h3>
+          <p>Upload PDFs, delete or add pages, slide/drag pages up &amp; down, rotate &amp; export clean PDF.</p>
+        </div>
+
+        <div class="bento-card" onclick="switchTab('ocrTab')">
+          <span class="bento-main-badge" style="background:linear-gradient(135deg,#8b5cf6,#ec4899);">AI</span>
+          <div class="bento-icon">
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/></svg>
+          </div>
+          <h3>Gemini Smart OCR</h3>
+          <p>Extract Name, Father Name, DOB, Address &amp; ID numbers from any document photo with 1-click Copy.</p>
+        </div>
+
+        <div class="bento-card" onclick="switchTab('multiTab')">
+          <span class="bento-count-badge" id="pageCountBadge">0/50</span>
+          <div class="bento-icon">
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+          </div>
+          <h3>Multi-Page A4</h3>
+          <p>Combine up to 50 scanned pages, Aadhaar sheets &amp; passport sheets into one PDF or JPG ZIP.</p>
+        </div>
+
+        <div class="bento-card" onclick="switchTab('resizeTab')">
+          <div class="bento-icon">
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+          </div>
+          <h3>PDF / JPG Resize</h3>
+          <p>Compress PDF, JPG or PNG to exact target KB/MB size, rename file &amp; download instantly.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="bento-section" id="utilityToolsSec">
+      <h2 class="bento-title">Utility &amp; Sarkari Portals</h2>
+      <div class="bento-grid">
+        <div class="bento-card" onclick="switchTab('vacancyTab')">
+          <span class="bento-main-badge" style="background:linear-gradient(135deg,#10b981,#059669);">LIVE</span>
+          <div class="bento-icon">
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>
+          </div>
+          <h3>Sarkari Jobs &amp; Portals</h3>
+          <p>Live Latest Govt Vacancies feed, Sarkari Result / SSC / UIDAI / PAN links &amp; Gemini Job Info.</p>
+        </div>
+
+        <div class="bento-card" onclick="switchTab('ageTab')">
+          <div class="bento-icon">
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01"/></svg>
+          </div>
+          <h3>Age Calculator</h3>
+          <p>Type DOB manually (DD/MM/YYYY) or select from calendar to get exact Years, Months &amp; Days.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- BACK ARROW + HOMEPAGE BAR -->
+  <div class="tool-breadcrumb" id="toolBreadcrumb" style="display:none;">
+    <div class="breadcrumb-left">
+      <button class="back-home-btn" onclick="switchTab('homeTab')">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+        Back
+      </button>
+      <button class="back-home-btn home-pill" onclick="switchTab('homeTab')">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+        Homepage
+      </button>
+    </div>
+    <span class="active-tool-label" id="activeToolTitle">Tool</span>
+  </div>
+
+  <!-- TAB 1: AADHAAR CARD MODE -->
+  <section id="aadhaarTab" class="tab-view">
+    <div class="workspace">
+      <aside class="panel">
+        <div class="section-header">
+          <span class="step-title"><span class="step-num">01</span> Upload Cards</span>
+          <label class="inline-check">
+            <input type="checkbox" id="autoSetCheck" checked /> Auto-Set A4
+          </label>
+        </div>
+
+        <input type="file" id="aadhaarFileInput" accept="image/*" multiple hidden />
+        <div class="drop-zone" id="aadhaarDropZone">
+          <div class="drop-icon">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          </div>
+          <div class="drop-title">Select, Drop or Paste Card</div>
+          <div class="drop-sub">Supports Front &amp; Back images</div>
+          <span class="status-pill" id="nextSlotBadge">Next Target: FRONT</span>
+        </div>
+
+        <div class="slots-grid">
+          <div class="slot-card targeted" id="frontSlotCard" onclick="setNextTarget('front')">
+            <div class="slot-header">
+              <span>FRONT</span>
+              <span id="frontStatus" class="slot-state">Empty</span>
+            </div>
+            <div class="slot-preview" id="frontPreviewBox">No Image</div>
+            <div class="slot-btns">
+              <button class="mini-btn" onclick="event.stopPropagation(); openRecropAadhaar('front')">Crop</button>
+              <button class="mini-btn" onclick="event.stopPropagation(); rotateAadhaar('front')">90°</button>
+              <button class="mini-btn danger" onclick="event.stopPropagation(); clearAadhaarSide('front')">✕</button>
+            </div>
+          </div>
+
+          <div class="slot-card" id="backSlotCard" onclick="setNextTarget('back')">
+            <div class="slot-header">
+              <span>BACK</span>
+              <span id="backStatus" class="slot-state">Empty</span>
+            </div>
+            <div class="slot-preview" id="backPreviewBox">No Image</div>
+            <div class="slot-btns">
+              <button class="mini-btn" onclick="event.stopPropagation(); openRecropAadhaar('back')">Crop</button>
+              <button class="mini-btn" onclick="event.stopPropagation(); rotateAadhaar('back')">90°</button>
+              <button class="mini-btn danger" onclick="event.stopPropagation(); clearAadhaarSide('back')">✕</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="quick-row">
+          <button class="mini-btn" onclick="swapAadhaarSides()">⇄ Swap Sides</button>
+          <button class="mini-btn danger" onclick="clearAllAadhaar()">Clear All</button>
+        </div>
+
+        <div class="control-group">
+          <span class="step-title"><span class="step-num">02</span> Enhancement Filter</span>
+          <div class="pill-group mt-8">
+            <button class="pill-btn active" data-filter="magic" onclick="setAadhaarFilter('magic', this)">CamScanner</button>
+            <button class="pill-btn" data-filter="bw" onclick="setAadhaarFilter('bw', this)">B&amp;W Xerox</button>
+            <button class="pill-btn" data-filter="bright" onclick="setAadhaarFilter('bright', this)">Bright</button>
+            <button class="pill-btn" data-filter="original" onclick="setAadhaarFilter('original', this)">Original</button>
+          </div>
+          <div class="slider-row">
+            <span>Sharpness</span>
+            <input type="range" id="contrastSlider" min="90" max="150" value="115" oninput="onContrastSlide()" />
+            <span id="contrastVal" class="val-tag">115%</span>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <span class="step-title"><span class="step-num">03</span> Layout &amp; Size</span>
+          <div class="pill-group three mt-8">
+            <button class="pill-btn" data-size="small" onclick="setSize('small', this)">Small</button>
+            <button class="pill-btn active" data-size="medium" onclick="setSize('medium', this)">Medium</button>
+            <button class="pill-btn" data-size="large" onclick="setSize('large', this)">Large</button>
+          </div>
+          <div class="slider-row">
+            <span>Top Margin</span>
+            <input type="range" id="topMarginSlider" min="10" max="70" value="20" oninput="scheduleA4Render()" />
+          </div>
+          <div class="slider-row">
+            <span>Card Gap</span>
+            <input type="range" id="gapSlider" min="5" max="50" value="14" oninput="scheduleA4Render()" />
+          </div>
+          <label class="checkbox-row">
+            <input type="checkbox" id="borderCheck" checked onchange="renderA4()" />
+            Show cut border around cards
+          </label>
+        </div>
+
+        <div class="action-bar">
+          <button class="btn-main btn-success span-2" onclick="printAadhaar()">🖨️ Print A4 Sheet</button>
+          <button class="btn-main btn-danger" onclick="downloadAadhaarPDF()">📄 Export PDF</button>
+          <button class="btn-main btn-primary" onclick="downloadAadhaarJPG()">🖼️ Export JPG</button>
+          <button class="btn-main btn-purple span-2" onclick="addAadhaarToMultiPage()">➕ Add Sheet to Multi-Page</button>
+        </div>
+      </aside>
+
+      <div class="panel studio-panel">
+        <div class="studio-toolbar">
+          <div>
+            <strong>A4 Sheet Preview</strong>
+            <span class="studio-meta">210 × 297 mm • Portrait</span>
+          </div>
+          <span class="studio-badge">Live Render</span>
+        </div>
+        <div class="a4-container">
+          <canvas id="a4PreviewCanvas" width="840" height="1188"></canvas>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 2: CARD PRINT -->
+  <section id="cardPrintTab" class="tab-view">
+    <div class="info-strip">
+      <div class="info-strip-title">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>
+        e-Aadhaar Joint Card Print Studio
+      </div>
+      <div class="info-badges">
+        <span class="info-chip">Each Side: 8.56 × 5.40 cm (3.37" × 2.13")</span>
+        <span class="info-chip">Up to 3 Cards on A4</span>
+        <span class="info-chip">300 DPI • PDF Unlock</span>
+      </div>
+    </div>
+
+    <div class="workspace">
+      <aside class="panel">
+        <div class="section-header">
+          <span class="step-title"><span class="step-num">01</span> Cards on A4 &amp; PDF Upload</span>
+          <button class="mini-btn danger" id="cpClearBtn" style="flex:0; padding:4px 10px; display:none;" onclick="clearCardPrintSlot()">Clear</button>
+        </div>
+
+        <div class="control-label">How many Aadhaar Cards on A4?</div>
+        <div class="pill-group three mb-10" id="cpCountGroup">
+          <button class="pill-btn active" data-cpcount="1" onclick="setCpCardCount(1, this)">1 Card</button>
+          <button class="pill-btn" data-cpcount="2" onclick="setCpCardCount(2, this)">2 Cards</button>
+          <button class="pill-btn" data-cpcount="3" onclick="setCpCardCount(3, this)">3 Cards</button>
+        </div>
+
+        <div id="cpSlotTabsWrap" style="display:none; margin-bottom:10px;">
+          <div class="pill-group three" id="cpSlotTabs">
+            <button class="pill-btn active" id="cpSlotTab0" onclick="selectCpSlot(0)">Card 1</button>
+            <button class="pill-btn" id="cpSlotTab1" onclick="selectCpSlot(1)">Card 2</button>
+            <button class="pill-btn" id="cpSlotTab2" onclick="selectCpSlot(2)" style="display:none;">Card 3</button>
+          </div>
+          <div class="quick-row mt-8" style="margin-bottom:10px; padding-bottom:10px;">
+            <button class="mini-btn" onclick="copyCpCard1ToAll()">📋 Copy Card 1 to All</button>
+            <button class="mini-btn" onclick="autoArrangeCpCards()">✨ Auto Stack Layout</button>
+          </div>
+        </div>
+
+        <input type="file" id="cpFileInput" accept=".pdf,application/pdf,image/*" hidden />
+        <div class="drop-zone" id="cpDropZone" onclick="document.getElementById('cpFileInput').click()">
+          <div class="drop-icon">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 12 15 15"/></svg>
+          </div>
+          <div class="drop-title" id="cpDropTitle">Upload e-Aadhaar PDF (or Image)</div>
+          <div class="drop-sub">Password PDF supported • Auto-crops bottom scissor card</div>
+        </div>
+
+        <div class="file-meta-card" id="cpFileMeta">
+          <div class="file-meta-info">
+            <div class="file-meta-name" id="cpFileName">aadhaar.pdf</div>
+            <div class="file-meta-sub" id="cpFileSub">Ready • 300 DPI</div>
+          </div>
+          <div id="cpPageNavWrap" style="display:none; align-items:center; gap:6px;">
+            <span style="font-size:0.72rem; color:var(--text-muted);">Page</span>
+            <select id="cpPageSelect" class="select-compact" onchange="onCardPrintPageChange()"></select>
+          </div>
+        </div>
+
+        <div class="joint-card-box">
+          <div class="slot-header">
+            <span id="cpSlotHeaderLabel">EXTRACTED BOTTOM CARD (JOINT FRONT + BACK)</span>
+            <span id="cpCardStatus" class="slot-state">Empty</span>
+          </div>
+          <div class="joint-preview" id="cpCardPreview">No Card Loaded</div>
+          <div class="slot-btns">
+            <button class="mini-btn" onclick="openCardPrintCrop()">✂️ Zoom Crop</button>
+            <button class="mini-btn" onclick="reAutoDetectBottomCard()">🎯 Auto Scissor</button>
+            <button class="mini-btn" onclick="rotateCardPrint()">↻ 90°</button>
+          </div>
+        </div>
+
+        <div class="control-group mt-14">
+          <span class="step-title"><span class="step-num">02</span> Card Size &amp; Stroke Border</span>
+          <div class="pill-group mt-8" id="cpModeGroup">
+            <button class="pill-btn active" data-cpmode="joint" onclick="setCpCardMode('joint', this)">Joint Front+Back (17.12×5.4cm)</button>
+            <button class="pill-btn" data-cpmode="single" onclick="setCpCardMode('single', this)">Single Card (8.56×5.4cm)</button>
+          </div>
+          <label class="checkbox-row">
+            <input type="checkbox" id="cpBorderCheck" checked onchange="renderCardPrintA4()" />
+            Enable Outer Border Stroke (All Cards)
+          </label>
+          <div class="slider-row">
+            <span>Stroke Width</span>
+            <input type="range" id="cpBorderWidthSlider" min="1" max="10" value="3" oninput="onCpBorderSlide()" />
+            <span id="cpBorderWidthVal" class="val-tag">3 px</span>
+          </div>
+          <div class="input-row mt-8" style="justify-content:space-between;">
+            <span style="font-size:0.78rem; font-weight:600; color:var(--text-muted);">Stroke Color:</span>
+            <div style="display:flex; align-items:center; gap:6px;">
+              <button class="color-dot active" data-cpcolor="#000000" style="background:#000000;" onclick="setCpBorderColor('#000000', this)" title="Black"></button>
+              <button class="color-dot" data-cpcolor="#334155" style="background:#334155;" onclick="setCpBorderColor('#334155', this)" title="Slate"></button>
+              <button class="color-dot" data-cpcolor="#2563eb" style="background:#2563eb;" onclick="setCpBorderColor('#2563eb', this)" title="Electric Blue"></button>
+              <button class="color-dot" data-cpcolor="#7c3aed" style="background:#7c3aed;" onclick="setCpBorderColor('#7c3aed', this)" title="Purple"></button>
+              <input type="color" id="cpBorderColorInput" value="#000000" onchange="onCpCustomColor(this.value)" style="width:28px; height:26px; border:none; background:none; cursor:pointer;" title="Custom Color" />
+            </div>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <div class="section-header" style="margin-bottom:6px;">
+            <span class="step-title"><span class="step-num">03</span> A4 Placement (Slightly Left)</span>
+            <button class="mini-btn" style="flex:0; padding:4px 9px;" onclick="resetCpCardSize()">↺ Reset 8.56×5.4</button>
+          </div>
+          <div class="slider-row">
+            <span>Left Offset</span>
+            <input type="range" id="cpLeftMarginSlider" min="2" max="110" value="10" oninput="onCpMarginSlide()" />
+            <span id="cpLeftMarginVal" class="val-tag">10mm</span>
+          </div>
+          <div class="slider-row">
+            <span>Top Position</span>
+            <input type="range" id="cpTopMarginSlider" min="2" max="230" value="14" oninput="onCpMarginSlide()" />
+            <span id="cpTopMarginVal" class="val-tag">14mm</span>
+          </div>
+          <div class="slider-row" id="cpGapRow" style="display:none;">
+            <span>Vertical Gap</span>
+            <input type="range" id="cpGapSlider" min="4" max="35" value="10" oninput="onCpGapSlide()" />
+            <span id="cpGapVal" class="val-tag">10mm</span>
+          </div>
+        </div>
+
+        <div class="action-bar">
+          <button class="btn-main btn-success span-2" onclick="printCardPrintA4()">🖨️ Print A4 (300 DPI)</button>
+          <button class="btn-main btn-danger" onclick="downloadCardPrintPDF()">📄 Save PDF</button>
+          <button class="btn-main btn-primary" onclick="downloadCardPrintJPG()">🖼️ Save JPG</button>
+          <button class="btn-main btn-purple span-2" onclick="addCardPrintToMultiPage()">➕ Add Sheet to Multi-Page</button>
+        </div>
+      </aside>
+
+      <div class="panel studio-panel">
+        <div class="studio-toolbar">
+          <div>
+            <strong>A4 Sheet Preview</strong>
+            <span class="studio-meta" id="cpPreviewMeta">Drag card to slide on A4 • Drag corners or borders to resize</span>
+          </div>
+          <span class="studio-badge" id="cpLiveDimBadge">17.12 × 5.40 cm</span>
+        </div>
+        <div class="a4-container">
+          <canvas id="cpA4PreviewCanvas" width="840" height="1188"></canvas>
+        </div>
+
+        <div class="cp-bottom-controls">
+          <div class="cp-mode-btns">
+            <button class="cp-toggle-btn active" id="cpBtnBox" onclick="toggleCpInteractMode('box')">📐 Move &amp; Corner/Border Control</button>
+            <button class="cp-toggle-btn" id="cpBtnInside" onclick="toggleCpInteractMode('inside')">🖼️ Set Card Inside Box</button>
+          </div>
+          <div class="cp-inside-bar" id="cpInsideZoomBar" style="display:none;">
+            <button class="pp-mini-btn" onclick="cpZoomInsideBy(-0.05)">−</button>
+            <input type="range" id="cpInsideZoomSlider" min="0.7" max="2.5" step="0.01" value="1" oninput="onCpInsideZoomSlide()" />
+            <button class="pp-mini-btn" onclick="cpZoomInsideBy(0.05)">+</button>
+            <span class="pp-zoom-val" id="cpInsideZoomVal">100%</span>
+            <button class="mini-btn" style="flex:0; padding:5px 10px;" onclick="resetCpInsideFit()">↺ Reset</button>
+          </div>
+          <div class="cp-inside-bar" id="cpBoxOptionBar" style="display:flex; justify-content:space-between;">
+            <label class="inline-check" style="margin:0;">
+              <input type="checkbox" id="cpLockAspectCheck" /> Lock Card Ratio on corners
+            </label>
+            <button class="mini-btn" style="flex:0; padding:5px 10px;" onclick="toggleCpInteractMode('none')">👁️ Hide Handles</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3: PASSPORT PHOTO STUDIO -->
+  <section id="passportTab" class="tab-view">
+    <div class="info-strip">
+      <div class="info-strip-title">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+        Passport Photo Studio
+      </div>
+      <div class="info-badges">
+        <span class="info-chip">1.2" × 1.5" (360×450 px)</span>
+        <span class="info-chip">Person (1–5) • 2 Person (3+3) • Multiperson (2+2+2)</span>
+        <span class="info-chip">300 DPI Print Sheet</span>
+      </div>
+    </div>
+
+    <div class="pp-main-grid">
+      <aside class="panel">
+        <div class="section-header">
+          <span class="step-title"><span class="step-num">01</span> Mode &amp; Upload</span>
+          <button class="mini-btn danger" id="ppClearAllBtn" style="flex:0; padding:4px 10px;">Clear All</button>
+        </div>
+
+        <div class="control-label">Photo Mode</div>
+        <div class="pill-group three mb-10" id="ppModeGroup">
+          <button class="pill-btn active" data-ppmode="1">Person</button>
+          <button class="pill-btn" data-ppmode="2">2 Person</button>
+          <button class="pill-btn" data-ppmode="3">Multiperson</button>
+        </div>
+
+        <div class="control-label">Select Person</div>
+        <div class="pill-group mb-10" style="grid-template-columns: repeat(5, 1fr);" id="ppPersonTabs">
+          <button class="pill-btn active" id="ppPersonTab0">1</button>
+          <button class="pill-btn" id="ppPersonTab1">2</button>
+          <button class="pill-btn" id="ppPersonTab2">3</button>
+          <button class="pill-btn" id="ppPersonTab3">4</button>
+          <button class="pill-btn" id="ppPersonTab4">5</button>
+        </div>
+
+        <label class="btn-main btn-primary full-width" style="cursor:pointer;">
+          <span id="ppUploadLabelText">Upload Portrait Photo (1)</span>
+          <input type="file" id="ppUpload" accept="image/*" hidden />
+        </label>
+
+        <div class="control-label mt-14">Rows on A4</div>
+        <div class="pill-group" style="grid-template-columns: repeat(6, 1fr);" id="ppRowTemplates">
+          <button class="pill-btn active" data-rows="1">1</button>
+          <button class="pill-btn" data-rows="2">2</button>
+          <button class="pill-btn" data-rows="3">3</button>
+          <button class="pill-btn" data-rows="4">4</button>
+          <button class="pill-btn" data-rows="5">5</button>
+          <button class="pill-btn" data-rows="6">6</button>
+        </div>
+
+        <div class="control-label mt-14">Border &amp; Tone Preset</div>
+        <div class="pp-tpl-grid" id="ppBorderTemplates">
+          <button class="pill-btn active" data-border="black3">Classic (3px)</button>
+          <button class="pill-btn" data-border="black1">Slim (1px)</button>
+          <button class="pill-btn" data-border="double">Double Frame</button>
+          <button class="pill-btn" data-border="none">No Border</button>
+        </div>
+        <div class="pp-tpl-grid mt-8" id="ppFilterTemplates">
+          <button class="pill-btn active" data-filter="none">Original Tone</button>
+          <button class="pill-btn" data-filter="brightness(1.06) contrast(1.05)">Studio Bright</button>
+          <button class="pill-btn" data-filter="saturate(1.12) sepia(0.08) brightness(1.03)">Warm Glow</button>
+          <button class="pill-btn" data-filter="grayscale(1) contrast(1.1)">B&amp;W Classic</button>
+        </div>
+      </aside>
+
+      <div class="panel pp-crop-card">
+        <div class="section-header">
+          <span class="step-title"><span class="step-num">02</span> Framing &amp; Alignment</span>
+          <span class="studio-meta">1.2" × 1.5"</span>
+        </div>
+
+        <div class="pp-stage" id="ppCropStage">
+          <canvas id="ppCropCanvas" width="360" height="450"></canvas>
+
+          <svg class="pp-face-guide" id="ppFaceGuide" viewBox="0 0 360 450">
+            <ellipse cx="180" cy="185" rx="82" ry="108" fill="none" stroke="rgba(56,189,248,0.85)" stroke-width="2" stroke-dasharray="6,5"/>
+            <line x1="180" y1="20" x2="180" y2="430" stroke="rgba(139,92,246,0.5)" stroke-width="1.5" stroke-dasharray="4,4"/>
+            <line x1="20" y1="180" x2="340" y2="180" stroke="rgba(139,92,246,0.5)" stroke-width="1.5" stroke-dasharray="4,4"/>
+          </svg>
+
+          <div class="pp-overlay-msg" id="ppEmptyMsg">
+            <span class="drop-icon">🖼️</span>
+            <strong>Upload or Drop Photo (1)</strong>
+            <span>Supports Ctrl+V Paste</span>
+          </div>
+        </div>
+
+        <div class="pp-zoom-bar">
+          <button class="pp-mini-btn" id="ppZoomOutBtn">−</button>
+          <input type="range" id="ppZoomSlider" min="0.4" max="4" step="0.01" value="1">
+          <button class="pp-mini-btn" id="ppZoomInBtn">+</button>
+          <span class="pp-zoom-val" id="ppZoomVal">100%</span>
+        </div>
+
+        <div class="pp-quick-actions">
+          <button class="pp-chip-btn" id="ppResetBtn">🔄 Reset Center</button>
+          <button class="pp-chip-btn" id="ppGuideBtn">👁️ Face Guide</button>
+        </div>
+
+        <div class="pp-controls-tip">
+          <strong>Controls:</strong> Drag to pan &bull; Mouse wheel or pinch to zoom.
+        </div>
+      </div>
+
+      <div class="panel studio-panel">
+        <div class="studio-toolbar">
+          <div>
+            <strong>A4 Print Sheet</strong>
+            <span class="studio-meta">300 DPI Export</span>
+          </div>
+          <span class="studio-badge">Ready</span>
+        </div>
+
+        <div class="pp-a4-wrap">
+          <canvas id="ppA4Canvas" width="620" height="877"></canvas>
+        </div>
+
+        <div class="pp-action-stack">
+          <button class="btn-main btn-success" id="ppDownloadBtn">⬇ Download A4 JPG (300 DPI)</button>
+          <button class="btn-main btn-primary" id="ppPrintBtn">🖨️ Direct Print A4</button>
+          <button class="btn-main btn-purple" id="ppAddMultiBtn">➕ Add to Multi-Page</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB: GEMINI SMART OCR -->
+  <section id="ocrTab" class="tab-view">
+    <div class="ocr-grid">
+      <aside class="panel">
+        <div class="section-header">
+          <span class="step-title"><span class="step-num">01</span> Upload Document</span>
+          <button class="mini-btn danger" style="flex:0; padding:4px 10px;" onclick="clearOcr()">Clear</button>
+        </div>
+        <input type="file" id="ocrFileInput" accept="image/*" hidden />
+        <div class="drop-zone" id="ocrDropZone">
+          <div class="drop-icon">🔍</div>
+          <div class="drop-title">Upload Aadhaar / PAN / Marksheet</div>
+          <div class="drop-sub">Gemini AI extracts all fields automatically</div>
+        </div>
+        <img id="ocrPreviewImg" class="ocr-preview-img" alt="Document preview" />
+        <div class="action-bar mt-14">
+          <button class="btn-main btn-primary span-2" id="ocrExtractBtn" onclick="runOcrExtract()" disabled>🔍 Extract Details (Gemini OCR)</button>
+        </div>
+      </aside>
+
+      <div class="panel">
+        <div class="section-header">
+          <span class="step-title"><span class="step-num">02</span> Extracted Fields &amp; Text</span>
+          <span class="status-pill" id="ocrDocBadge" style="margin:0;">Ready</span>
+        </div>
+        <div class="ocr-fields-grid" id="ocrFieldsGrid">
+          <div class="empty-state">Upload any ID card, Marksheet, or Document photo to extract copyable text.</div>
+        </div>
+        <div class="section-header mt-14" style="margin-bottom:6px;">
+          <span class="control-label" style="margin:0;">Full Extracted Text</span>
+          <button class="mini-btn" style="flex:0; padding:5px 12px;" onclick="copyAllOcrText()">📋 Copy Full Text</button>
+        </div>
+        <textarea id="ocrRawBox" class="ocr-raw-box" placeholder="Full extracted document text will appear here..."></textarea>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB: PDF SPLIT, MERGE & SLIDE REORDER -->
+  <section id="pdfSplitTab" class="tab-view">
+    <div class="panel">
+      <div class="multi-topbar">
+        <div>
+          <h2 class="panel-heading">PDF Split, Merge &amp; Slide Reorder</h2>
+          <p class="panel-sub">Upload PDFs or Images, drag/slide pages up &amp; down, delete unwanted pages, rotate, or add new pages.</p>
+        </div>
+        <div class="multi-actions">
+          <span class="status-pill" id="psCountBadge" style="margin:0;">0 Page(s)</span>
+          <button class="btn-inline btn-purple" onclick="psSelectAll(true)">☑ All</button>
+          <button class="btn-inline btn-dark" onclick="psSelectAll(false)">☐ None</button>
+          <button class="btn-inline btn-primary" onclick="psExportPdf(true)">✂️ Export Selected</button>
+          <button class="btn-inline btn-success" onclick="psExportPdf(false)">📄 Export Full PDF</button>
+          <button class="btn-inline btn-ghost-danger" onclick="psClearAll()">Clear</button>
+        </div>
+      </div>
+
+      <input type="file" id="psFileInput" accept=".pdf,application/pdf,image/*" multiple hidden />
+      <div class="drop-zone" id="psDropZone">
+        <div class="drop-icon">📑</div>
+        <div class="drop-title">➕ Add PDF(s) or Image Pages</div>
+        <div class="drop-sub">Password PDFs supported • Drag cards or use ◀ ▶ arrows to reorder pages</div>
+      </div>
+
+      <div class="pdf-pages-grid" id="psPagesGrid">
+        <div class="empty-state">No PDF pages loaded. Upload 1 or multiple PDFs/Images to Split, Merge, Delete, or Slide-Reorder!</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB: SARKARI JOBS & OFFICIAL PORTALS -->
+  <section id="vacancyTab" class="tab-view">
+    <div class="vacancy-layout">
+      <aside class="panel">
+        <div class="section-header">
+          <span class="step-title"><span class="step-num">01</span> Quick Sarkari Portals</span>
+        </div>
+        <div class="portal-chips-grid" id="vacPortalsGrid">
+          <div class="empty-state">Loading portals...</div>
+        </div>
+      </aside>
+
+      <div class="panel">
+        <div class="section-header">
+          <span class="step-title"><span class="step-num">02</span> Latest Govt Vacancies &amp; Forms</span>
+          <button class="mini-btn" style="flex:0; padding:5px 12px;" onclick="loadVacancies()">🔄 Refresh</button>
+        </div>
+        <div class="vacancy-list" id="vacListBox">
+          <div class="empty-state">Loading latest Sarkari vacancies...</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB: ADMIN CONTROL PANEL -->
+  <section id="adminTab" class="tab-view">
+    <div class="admin-kpi-grid">
+      <div class="admin-kpi"><span>Registered Users</span><strong id="admTotalUsers">0</strong></div>
+      <div class="admin-kpi"><span>Total Passport Photos</span><strong id="admTotalPhotos" style="color:#34d399;">0</strong></div>
+      <div class="admin-kpi"><span>Total Feature Uses</span><strong id="admTotalActions" style="color:#38bdf8;">0</strong></div>
+      <div class="admin-kpi"><span>Saved Portals/Links</span><strong id="admTotalLinks" style="color:#c084fc;">0</strong></div>
+    </div>
+
+    <div class="workspace">
+      <aside class="panel">
+        <div class="section-header">
+          <span class="step-title"><span class="step-num">01</span> Site Controls</span>
+          <button class="mini-btn" style="flex:0; padding:4px 10px;" onclick="loadAdminOverview()">🔄 Refresh</button>
+        </div>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="admRequireLoginCheck" checked />
+          Require Login to open Tools
+        </label>
+
+        <div class="control-group mt-14">
+          <span class="control-label">Top Notice Banner (Optional)</span>
+          <input type="text" id="admNoticeInput" class="text-input" placeholder="e.g. Aaj SSC GD ka form bhara ja raha hai!" />
+          <button class="btn-main btn-primary full-width mt-8" onclick="admSaveSettings()">Save Site Settings</button>
+        </div>
+
+        <div class="control-group mt-14">
+          <span class="step-title"><span class="step-num">02</span> Add Portal / Pinned Vacancy</span>
+          <input type="text" id="admLinkTitle" class="text-input mt-8" placeholder="Title (e.g. SSC GD 2026 Form)" />
+          <input type="url" id="admLinkUrl" class="text-input mt-8" placeholder="https://..." />
+          <div class="input-row mt-8">
+            <select id="admLinkCat" class="select-input">
+              <option value="portal">Quick Portal</option>
+              <option value="vacancy">Pinned Vacancy</option>
+            </select>
+            <input type="text" id="admLinkBadge" class="text-input" placeholder="Badge (e.g. NEW)" />
+          </div>
+          <button class="btn-main btn-success full-width mt-8" onclick="admAddLink()">➕ Add Link</button>
+          <div id="admLinksList" class="vacancy-list mt-10"></div>
+        </div>
+      </aside>
+
+      <div class="panel">
+        <div class="section-header">
+          <span class="step-title"><span class="step-num">03</span> Registered Users &amp; Feature Stats</span>
+        </div>
+        <div class="admin-table-wrap">
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th>User</th>
+                <th>Role</th>
+                <th>Status</th>
+                <th>Photos</th>
+                <th>Features Used</th>
+                <th>Last Active</th>
+                <th>Control</th>
+              </tr>
+            </thead>
+            <tbody id="admUsersBody"></tbody>
+          </table>
+        </div>
+
+        <div class="section-header mt-14">
+          <span class="step-title"><span class="step-num">04</span> Recent Activity Log</span>
+        </div>
+        <div class="admin-table-wrap">
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th>User</th>
+                <th>Feature</th>
+                <th>Action</th>
+                <th>Photos</th>
+                <th>Time</th>
+              </tr>
+            </thead>
+            <tbody id="admRecentBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 4: MULTI-PAGE A4 DOCUMENTS -->
+  <section id="multiTab" class="tab-view">
+    <div class="panel">
+      <div class="multi-topbar">
+        <div>
+          <h2 class="panel-heading">Multi-Page A4 Document Builder</h2>
+          <p class="panel-sub">Combine up to 50 scanned documents, Aadhaar sheets, or passport sheets into one PDF.</p>
+        </div>
+        <div class="multi-actions">
+          <button class="btn-inline btn-purple" onclick="addAadhaarToMultiPage()">➕ Aadhaar Page</button>
+          <button class="btn-inline btn-success" onclick="printMultiPages()">🖨️ Print All</button>
+          <button class="btn-inline btn-danger" onclick="downloadMultiPDF()">📄 Export PDF</button>
+          <button class="btn-inline btn-primary" onclick="downloadMultiJPGs()">🖼️ Export JPGs</button>
+          <button class="btn-inline btn-ghost-danger" onclick="clearAllDocs()">Clear</button>
+        </div>
+      </div>
+
+      <input type="file" id="multiFileInput" accept="image/*" multiple hidden />
+      <div class="drop-zone" id="multiDropZone">
+        <div class="drop-icon">📚</div>
+        <div class="drop-title">Select, Drag &amp; Drop Multiple Documents</div>
+        <div class="drop-sub">Supports up to 50 pages • Ctrl+V Paste supported</div>
+      </div>
+
+      <div class="multi-controls">
+        <label class="inline-check">
+          <input type="checkbox" id="multiAutoCropCheck" checked /> Auto-Crop Edges
+        </label>
+        <span class="divider">|</span>
+        <span class="control-inline-label">Filter:</span>
+        <div class="pill-group four inline-pills">
+          <button class="pill-btn active" data-mfilter="magic" onclick="setMultiFilter('magic', this)">CamScanner</button>
+          <button class="pill-btn" data-mfilter="bw" onclick="setMultiFilter('bw', this)">B&amp;W</button>
+          <button class="pill-btn" data-mfilter="bright" onclick="setMultiFilter('bright', this)">Bright</button>
+          <button class="pill-btn" data-mfilter="original" onclick="setMultiFilter('original', this)">Original</button>
+        </div>
+        <span class="divider">|</span>
+        <span class="control-inline-label">Margin:</span>
+        <select id="multiMarginSelect" class="select-compact">
+          <option value="8">Standard (8mm)</option>
+          <option value="0">Full Bleed (0mm)</option>
+          <option value="14">Wide (14mm)</option>
+        </select>
+      </div>
+
+      <div class="pages-grid" id="pagesGrid">
+        <div class="empty-state">No pages added yet. Upload documents or add sheets from Aadhaar / Card Print / Passport tabs.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 5: PDF / JPG RESIZE -->
+  <section id="resizeTab" class="tab-view">
+    <div class="workspace">
+      <aside class="panel">
+        <div class="section-header">
+          <span class="step-title"><span class="step-num">01</span> Upload PDF or Image</span>
+          <button class="mini-btn danger" id="resizeClearBtn" style="flex:0; padding:4px 10px; display:none;" onclick="clearResizeFile()">Clear</button>
+        </div>
+
+        <input type="file" id="resizeFileInput" accept=".pdf,application/pdf,image/*" hidden />
+        <div class="drop-zone" id="resizeDropZone">
+          <div class="drop-icon">📐</div>
+          <div class="drop-title">Select, Drop or Paste File</div>
+          <div class="drop-sub">Supports PDF, JPG, PNG, WebP</div>
+        </div>
+
+        <div class="file-meta-card" id="resizeFileMeta">
+          <div class="file-meta-info">
+            <div class="file-meta-name" id="resizeMetaName">file.jpg</div>
+            <div class="file-meta-sub" id="resizeMetaSub">JPG • 0 KB</div>
+          </div>
+          <span class="status-pill" id="resizeTypeBadge" style="margin-top:0;">JPG</span>
+        </div>
+
+        <div class="control-group">
+          <span class="step-title"><span class="step-num">02</span> Compression Mode</span>
+          <div class="pill-group mt-8">
+            <button class="pill-btn active" id="resizeModeTargetBtn" onclick="setResizeMode('target')">🎯 Target Size (KB/MB)</button>
+            <button class="pill-btn" id="resizeModeCustomBtn" onclick="setResizeMode('custom')">⚙️ Custom Quality</button>
+          </div>
+
+          <div id="targetSizePanel" class="mt-10">
+            <div class="pill-group three">
+              <button class="pill-btn" onclick="setTargetPreset(50, 'KB', this)">50 KB</button>
+              <button class="pill-btn" onclick="setTargetPreset(100, 'KB', this)">100 KB</button>
+              <button class="pill-btn active" onclick="setTargetPreset(200, 'KB', this)">200 KB</button>
+              <button class="pill-btn" onclick="setTargetPreset(300, 'KB', this)">300 KB</button>
+              <button class="pill-btn" onclick="setTargetPreset(500, 'KB', this)">500 KB</button>
+              <button class="pill-btn" onclick="setTargetPreset(1, 'MB', this)">1 MB</button>
+            </div>
+            <div class="input-row">
+              <input type="number" id="targetSizeVal" class="text-input" value="200" min="10" step="10" placeholder="Enter size" oninput="clearPresetHighlight()" />
+              <select id="targetSizeUnit" class="select-input" style="width:92px;" onchange="clearPresetHighlight()">
+                <option value="KB" selected>KB</option>
+                <option value="MB">MB</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="customSizePanel" class="mt-10" style="display:none;">
+            <div id="imgDimControls">
+              <div class="input-row">
+                <div style="flex:1;">
+                  <span class="mini-label">Width (px)</span>
+                  <input type="number" id="resizeWidthInput" class="text-input" min="20" placeholder="Width" oninput="onDimChange('w')" />
+                </div>
+                <div style="flex:1;">
+                  <span class="mini-label">Height (px)</span>
+                  <input type="number" id="resizeHeightInput" class="text-input" min="20" placeholder="Height" oninput="onDimChange('h')" />
+                </div>
+              </div>
+              <label class="checkbox-row">
+                <input type="checkbox" id="lockAspectCheck" checked /> Lock Aspect Ratio
+              </label>
+            </div>
+
+            <div id="pdfScaleControls" style="display:none;">
+              <div class="slider-row">
+                <span>PDF Scale</span>
+                <input type="range" id="pdfScaleSlider" min="40" max="150" value="100" oninput="document.getElementById('pdfScaleVal').innerText = this.value + '%'" />
+                <span id="pdfScaleVal" class="val-tag">100%</span>
+              </div>
+            </div>
+
+            <div class="slider-row">
+              <span>Quality</span>
+              <input type="range" id="resizeQualitySlider" min="10" max="100" value="75" oninput="document.getElementById('resizeQualityVal').innerText = this.value + '%'" />
+              <span id="resizeQualityVal" class="val-tag">75%</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <span class="step-title"><span class="step-num">03</span> Output Format</span>
+          <select id="resizeOutputFormat" class="select-input mt-8" onchange="onOutputFormatChange()">
+            <option value="jpg">JPG Image (.jpg)</option>
+            <option value="pdf">PDF Document (.pdf)</option>
+            <option value="png">PNG Image (.png)</option>
+          </select>
+        </div>
+
+        <div class="control-group">
+          <span class="step-title"><span class="step-num">04</span> Output Filename</span>
+          <div class="filename-wrap mt-8">
+            <input type="text" id="resizeFileNameInput" placeholder="Enter file name..." />
+            <span class="ext-badge" id="resizeFileExtBadge">.jpg</span>
+          </div>
+        </div>
+
+        <div class="action-bar">
+          <button class="btn-main btn-primary span-2" id="resizeApplyBtn" onclick="processResizeFile()" disabled>⚡ Resize &amp; Preview</button>
+          <button class="btn-main btn-success span-2" id="resizeDownloadBtn" onclick="downloadResizedFile()" disabled>⬇️ Download Resized File</button>
+        </div>
+      </aside>
+
+      <div class="panel studio-panel">
+        <div class="studio-toolbar">
+          <div>
+            <strong>Compression Preview</strong>
+            <span class="studio-meta" id="resizePreviewInfo">Upload a PDF or JPG to begin</span>
+          </div>
+        </div>
+
+        <div class="size-stats-grid">
+          <div class="stat-box">
+            <div class="stat-label">Original Size</div>
+            <div class="stat-value" id="statOrigSize">—</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">New Size</div>
+            <div class="stat-value green" id="statNewSize">—</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">Saved</div>
+            <div class="stat-value amber" id="statSavedBadge">—</div>
+          </div>
+        </div>
+
+        <div class="resize-preview-stage">
+          <div class="resize-empty" id="resizeEmptyState">
+            Upload a PDF or Image to preview compression output
+          </div>
+          <canvas id="resizePreviewCanvas"></canvas>
+          <div class="pdf-nav-bar" id="resizePdfNav">
+            <button class="pdf-nav-btn" onclick="changeResizePdfPage(-1)">◀ Prev</button>
+            <span id="resizePdfPageLabel">Page 1 / 1</span>
+            <button class="pdf-nav-btn" onclick="changeResizePdfPage(1)">Next ▶</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 6: AGE CALCULATOR -->
+  <section id="ageTab" class="tab-view">
+    <div class="age-grid-wrap">
+      <div class="panel">
+        <div class="section-header">
+          <span class="step-title"><span class="step-num">01</span> Date of Birth (Manual Type ya Calendar)</span>
+          <button class="mini-btn" style="flex:0; padding:5px 10px;" onclick="resetAgeToday()">Set Today</button>
+        </div>
+
+        <div class="age-input-grid">
+          <div>
+            <label class="control-label" for="ageDobText">Date of Birth (DD/MM/YYYY)</label>
+            <div class="dual-date-wrap">
+              <input type="text" id="ageDobText" class="dual-date-text" inputmode="numeric" maxlength="10" placeholder="DD/MM/YYYY (e.g. 15/08/2000)" oninput="onManualDateInput('dob')" />
+              <button type="button" class="dual-date-btn" onclick="openNativePicker('ageDobPicker')" title="Choose from Calendar">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+              </button>
+              <input type="date" id="ageDobPicker" class="dual-date-hidden" onchange="onPickerDateChange('dob')" />
+            </div>
+          </div>
+
+          <div>
+            <label class="control-label" for="ageTargetText">Age at Date (DD/MM/YYYY)</label>
+            <div class="dual-date-wrap">
+              <input type="text" id="ageTargetText" class="dual-date-text" inputmode="numeric" maxlength="10" placeholder="DD/MM/YYYY" oninput="onManualDateInput('target')" />
+              <button type="button" class="dual-date-btn" onclick="openNativePicker('ageTargetPicker')" title="Choose from Calendar">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+              </button>
+              <input type="date" id="ageTargetPicker" class="dual-date-hidden" onchange="onPickerDateChange('target')" />
+            </div>
+          </div>
+        </div>
+
+        <div class="age-hero-card mt-14">
+          <div class="age-hero-top">
+            <span class="age-hero-label">Exact Age</span>
+            <span class="age-cat-badge" id="ageCategoryBadge">Enter DOB</span>
+          </div>
+          <div class="age-hero-value" id="ageHeroValue">— Years, — Months, — Days</div>
+          <div class="age-hero-actions">
+            <span id="ageSummaryText" class="studio-meta">Type DD/MM/YYYY or choose from calendar</span>
+            <button class="mini-btn" style="flex:0; padding:6px 12px;" onclick="copyAgeSummary()">📋 Copy</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="age-cards-grid">
+        <div class="age-card"><div class="age-card-icon">🎂</div><div class="age-card-label">Next Birthday</div><div class="age-card-val" id="ageNextBday">—</div><div class="age-card-sub" id="ageNextBdaySub">Waiting for DOB</div></div>
+        <div class="age-card"><div class="age-card-icon">📅</div><div class="age-card-label">Born On Day</div><div class="age-card-val" id="ageBornDay">—</div><div class="age-card-sub">Day of the week</div></div>
+        <div class="age-card"><div class="age-card-icon">🗓️</div><div class="age-card-label">Total Months</div><div class="age-card-val" id="ageTotalMonths">—</div><div class="age-card-sub">Completed months</div></div>
+        <div class="age-card"><div class="age-card-icon">⏱️</div><div class="age-card-label">Total Weeks</div><div class="age-card-val" id="ageTotalWeeks">—</div><div class="age-card-sub">Full weeks lived</div></div>
+        <div class="age-card"><div class="age-card-icon">☀️</div><div class="age-card-label">Total Days</div><div class="age-card-val" id="ageTotalDays">—</div><div class="age-card-sub">Exact days count</div></div>
+        <div class="age-card"><div class="age-card-icon">⚡</div><div class="age-card-label">Total Hours</div><div class="age-card-val" id="ageTotalHours">—</div><div class="age-card-sub">Approx. hours</div></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- iOS Frosted Glass 3D Coin-Flip Login / Register / Admin Modal -->
+<div class="modal-backdrop" id="authModal" onclick="if(event.target===this) closeAuthModal()">
+  <div class="ios-auth-card" id="authCard">
+    <div class="ios-auth-head">
+      <div class="ios-auth-head-left">
+        <div class="ios-auth-orb" id="authOrb">👤</div>
+        <div>
+          <h3 id="authModalTitle">Welcome Back</h3>
+          <div class="ios-auth-sub" id="authModalSub">Sign in to DocStudio Pro</div>
+        </div>
+      </div>
+      <button class="ios-close-btn" type="button" onclick="closeAuthModal()">✕</button>
+    </div>
+
+    <div class="ios-auth-body">
+      <div class="ios-segment">
+        <button class="ios-seg-btn active" id="authModeLoginBtn" type="button" onclick="setAuthMode('login')">User Login</button>
+        <button class="ios-seg-btn" id="authModeRegBtn" type="button" onclick="setAuthMode('register')">Register</button>
+        <button class="ios-seg-btn admin-seg" id="authModeAdminBtn" type="button" onclick="setAuthMode('admin')">🛡️ Admin</button>
+      </div>
+
+      <div class="ios-hint-pill" id="authHintText">
+        Apna registered Email ya 10-digit Mobile number daalein.
+      </div>
+
+      <div class="ios-field" id="authNameWrap" style="display:none;">
+        <label for="authNameInput">Full Name</label>
+        <div class="ios-input-wrap">
+          <input type="text" id="authNameInput" class="ios-input" placeholder="e.g. Ayush Kumar" />
+        </div>
+      </div>
+
+      <div class="ios-field">
+        <label for="authIdInput">Email or 10-Digit Mobile</label>
+        <div class="ios-input-wrap">
+          <input type="text" id="authIdInput" class="ios-input" placeholder="name@gmail.com ya 9876543210" autocomplete="username" />
+        </div>
+      </div>
+
+      <div class="ios-field">
+        <label for="authPassInput">Password</label>
+        <div class="ios-input-wrap">
+          <input type="password" id="authPassInput" class="ios-input" placeholder="Min 4 characters" autocomplete="current-password" onkeydown="if(event.key==='Enter') submitAuthForm()" />
+          <button type="button" class="ios-eye-btn" onclick="toggleAuthPassEye()" title="Show/Hide">👁️</button>
+        </div>
+      </div>
+
+      <div id="authErrorMsg" class="pwd-error"></div>
+
+      <button class="ios-submit-btn" id="authSubmitBtn" type="button" onclick="submitAuthForm()">🔓 Login Now</button>
+    </div>
+  </div>
+</div>
+
+<!-- PDF Password Modal -->
+<div class="modal-backdrop" id="cpPwdModal">
+  <div class="pwd-modal-card">
+    <div class="modal-header">
+      <h3>🔒 Password Protected PDF</h3>
+      <button class="btn-close" onclick="cancelPdfPassword()">✕</button>
+    </div>
+    <div class="pwd-modal-body">
+      <p class="pwd-hint">
+        Ye PDF password se locked hai. Kripya password daalein.<br/>
+        <span>(e-Aadhaar tip: Naam ke pehle <strong>4 LETTERS CAPS</strong> + <strong>Birth Year</strong>, jaise <code>AYUS2002</code>)</span>
+      </p>
+      <div class="filename-wrap mt-10">
+        <input type="password" id="cpPwdInput" placeholder="Enter PDF password..." onkeydown="if(event.key==='Enter') submitPdfPassword()" />
+        <button type="button" class="ext-badge" id="cpPwdToggleBtn" onclick="togglePdfPwdVisibility()" style="cursor:pointer; border:none;">👁️</button>
+      </div>
+      <div id="cpPwdError" class="pwd-error"></div>
+      <div class="action-bar mt-14">
+        <button class="btn-main btn-dark" onclick="cancelPdfPassword()">Cancel</button>
+        <button class="btn-main btn-primary" onclick="submitPdfPassword()">🔓 Unlock PDF</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Shared Zoomable Crop Modal -->
+<div class="modal-backdrop" id="cropModal">
+  <div class="modal-card">
+    <div class="modal-header">
+      <h3 id="cropModalTitle">Adjust Crop</h3>
+      <div class="header-actions">
+        <span class="crop-zoom-pill" id="cropZoomLabel">100%</span>
+        <button class="btn-done" onclick="applyCrop()">✓ Apply</button>
+        <button class="btn-close" onclick="closeCropModal()">✕</button>
+      </div>
+    </div>
+    <div class="crop-stage" id="cropStage">
+      <canvas id="cropCanvas"></canvas>
+    </div>
+    <div class="modal-footer">
+      <div class="tool-btns">
+        <button class="btn-sec" onclick="cropZoomBy(0.8)">🔍 −</button>
+        <button class="btn-sec" onclick="cropZoomBy(1.25)">🔍 +</button>
+        <button class="btn-sec" onclick="zoomToCropBox()">🎯 Fit Crop</button>
+        <button class="btn-sec" onclick="zoomToFullImage()">🖼️ Full Page</button>
+        <button class="btn-sec" onclick="runAutoDetect()">Auto</button>
+        <button class="btn-sec" onclick="rotateCropImage(-90)">↺</button>
+        <button class="btn-sec" onclick="rotateCropImage(90)">↻</button>
+        <button class="btn-sec" onclick="resetFullCorners()">Full Frame</button>
+      </div>
+      <button class="btn-done" onclick="applyCrop()">✓ Apply Crop</button>
+    </div>
+  </div>
+</div>
+
+<!-- Progress Overlay -->
+<div class="progress-backdrop" id="progressModal">
+  <div class="progress-box">
+    <strong id="progressText">Processing...</strong>
+    <div class="progress-bar-bg"><div class="progress-bar-fill" id="progressBar"></div></div>
+  </div>
+</div>
+
+<div class="toast" id="toastMsg"></div>
+<div id="printSheet"></div>
+
+<script src="js/core.js"></script>
+<script src="js/aadhaar.js"></script>
+<script src="js/chatbot.js"></script>
+<script src="js/ocr.js"></script>
+<script src="js/pdfsplit.js"></script>
+<script src="js/auth-admin.js"></script>
+</body>
+</html>
