@@ -1,11 +1,9 @@
 (function () {
   const TOKEN_KEY = "docstudio_token";
   const USER_CACHE_KEY = "docstudio_user";
+  const ALERT_DISMISS_KEY = "docstudio_seen_alert_v";
 
-  // Sirf ye 3 tabs BINA Login ke open honge (Home, Sarkari Jobs, Age Calculator)
   const PUBLIC_TABS = new Set(["homeTab", "vacancyTab", "ageTab"]);
-
-  // Baaki SAARE tools Login/Register ke bina 100% LOCK rahenge
   const LOCKED_TABS = new Set([
     "cardPrintTab",
     "aadhaarTab",
@@ -71,8 +69,9 @@
   let hasAdmin = true;
   let authMode = "login";
   let pendingTabAfterAuth = null;
+  let activeAlertVersion = 0;
 
-  // Auto-attach Bearer token on all /api/ calls
+  // Auto-attach Bearer token on all /api/ requests
   const _origFetch = window.fetch.bind(window);
   window.fetch = async function (input, init = {}) {
     const url = typeof input === "string" ? input : (input && input.url) || "";
@@ -85,7 +84,7 @@
       }
       const res = await _origFetch(input, init);
       if (res.status === 401 && !url.startsWith("/api/auth/")) {
-        openAuthModal("register", "Is feature ko use karne ke liye pehle Register ya Login karein.");
+        openAuthModal("register", "Please register or sign in to access this feature.");
       }
       return res;
     }
@@ -98,7 +97,6 @@
     return requireLogin && !currentUser;
   }
 
-  // Update visual 🔒 Lock pills on Homepage Bento cards
   function syncCardLocks() {
     document.querySelectorAll("#homeTab .bento-card").forEach((card) => {
       const oc = card.getAttribute("onclick") || "";
@@ -121,27 +119,24 @@
     });
   }
 
-  // Self-healing switchTab (Strictly locks all tools except Home, Sarkari Jobs, Age Calculator)
   const origSwitchTab = window.switchTab;
   window.switchTab = function (tabId, btn) {
     if (tabId === "adminTab" && !(currentUser && currentUser.role === "admin")) {
       pendingTabAfterAuth = "adminTab";
-      openAuthModal("admin", "Admin Panel kholne ke liye Admin account se login karein.");
+      openAuthModal("admin", "Please sign in with an Admin account to access the Admin Panel.");
       return;
     }
 
     if (isTabBlocked(tabId)) {
       pendingTabAfterAuth = tabId;
-      openAuthModal("register", "Is feature ko chalane ke liye pehle Register ya Login karein.");
+      openAuthModal("register", "Please register or sign in to access this tool.");
       return;
     }
 
-    // Call original switchTab safely (handles lazy module loaders inside core.js)
     try {
       if (typeof origSwitchTab === "function") origSwitchTab(tabId, btn);
     } catch {}
 
-    // Enforce clean visibility & breadcrumb even if origSwitchTab failed without btn
     document.querySelectorAll(".tab-view").forEach((sec) => {
       sec.classList.toggle("active", sec.id === tabId);
     });
@@ -150,7 +145,6 @@
     const titleEl = document.getElementById("activeToolTitle");
     if (titleEl && TAB_TITLES[tabId]) titleEl.textContent = TAB_TITLES[tabId];
 
-    // Ensure Aadhaar preview canvas redraws cleanly when opened
     if (tabId === "aadhaarTab" && typeof window.renderA4 === "function") {
       setTimeout(() => window.renderA4(), 30);
     }
@@ -159,13 +153,12 @@
     window.scrollTo({ top: 0, behavior: "instant" });
   };
 
-  // Capture-phase click guard BEFORE inline onclick fires (so locked cards NEVER flicker/open!)
   document.addEventListener("click", (e) => {
     const aiTrigger = e.target.closest("#aiFabBtn, #navAiBtn");
     if (aiTrigger && requireLogin && !currentUser) {
       e.preventDefault();
       e.stopImmediatePropagation();
-      openAuthModal("register", "Gemini AI Chat chalane ke liye pehle Register ya Login karein.");
+      openAuthModal("register", "Please register or sign in to use Gemini AI Chat.");
       return;
     }
 
@@ -178,10 +171,56 @@
         e.preventDefault();
         e.stopImmediatePropagation();
         pendingTabAfterAuth = tabId;
-        openAuthModal("register", "Is tool ko use karne ke liye pehle Register ya Login karein.");
+        openAuthModal("register", "Please register or sign in to use this tool.");
       }
     }
   }, true);
+
+  // ---------------- BIG BUBBLE ALERT NOTICE POPUP ----------------
+  function showSiteAlertPopup(alertObj, forcePreview = false) {
+    if (!alertObj || (!forcePreview && !alertObj.enabled) || !alertObj.message) return;
+
+    const ver = String(alertObj.version || "1");
+    if (!forcePreview) {
+      try {
+        if (sessionStorage.getItem(ALERT_DISMISS_KEY) === ver) return;
+      } catch {}
+    }
+
+    activeAlertVersion = forcePreview ? 0 : ver;
+    const modal = document.getElementById("siteAlertModal");
+    const card = document.getElementById("siteAlertCard");
+    const orb = document.getElementById("siteAlertOrb");
+    const badge = document.getElementById("siteAlertBadge");
+    const titleEl = document.getElementById("siteAlertTitle");
+    const msgEl = document.getElementById("siteAlertMsg");
+    if (!modal || !card) return;
+
+    const type = ["info", "update", "warning", "urgent"].includes(alertObj.type) ? alertObj.type : "info";
+    const metaMap = {
+      info: { icon: "📢", badge: "Announcement" },
+      update: { icon: "✨", badge: "New Update" },
+      warning: { icon: "⚠️", badge: "Important Notice" },
+      urgent: { icon: "🚨", badge: "Urgent Alert" }
+    };
+
+    card.className = `alert-bubble-card type-${type}`;
+    orb.textContent = metaMap[type].icon;
+    badge.textContent = metaMap[type].badge;
+    titleEl.textContent = alertObj.title || "Important Notice";
+    msgEl.textContent = alertObj.message;
+
+    modal.classList.remove("open");
+    void card.offsetWidth;
+    modal.classList.add("open");
+  }
+
+  window.closeSiteAlertPopup = () => {
+    document.getElementById("siteAlertModal")?.classList.remove("open");
+    if (activeAlertVersion) {
+      try { sessionStorage.setItem(ALERT_DISMISS_KEY, String(activeAlertVersion)); } catch {}
+    }
+  };
 
   // ---------------- TRACKING HELPER ----------------
   function trackFeatureUsage(feature, action, photos = 0, meta = "") {
@@ -245,7 +284,7 @@
     });
   }, 1500);
 
-  // ---------------- NAVBAR AUTH & SEPARATE ADMIN LOGIN ----------------
+  // ---------------- NAVBAR AUTH & ADMIN LOGIN ----------------
   function syncAuthUI() {
     const authBtn = document.getElementById("navAuthBtn");
     const adminBtn = document.getElementById("navAdminBtn");
@@ -267,12 +306,12 @@
 
   window.onNavAuthClick = () => {
     if (currentUser) {
-      if (confirm(`Logout from ${currentUser.name}?`)) {
+      if (confirm(`Sign out from ${currentUser.name}?`)) {
         clearSession();
         currentUser = null;
         syncAuthUI();
         window.switchTab("homeTab");
-        window.showToast?.("Logged out");
+        window.showToast?.("Signed out successfully.");
       }
     } else {
       openAuthModal("login");
@@ -288,7 +327,7 @@
     }
   };
 
-  // ---------------- iOS 3D COIN-FLIP MODAL ----------------
+  // ---------------- iOS 3D COIN-FLIP MODAL (100% ENGLISH) ----------------
   function applyAuthModeUI(mode, customHint = "") {
     authMode = mode;
     const card = document.getElementById("authCard");
@@ -310,25 +349,25 @@
     if (mode === "admin") {
       orb.textContent = "🛡️";
       title.textContent = "Admin Login";
-      sub.textContent = "Authorized Cyber Cafe Admin Only";
+      sub.textContent = "Authorized Administrators Only";
       submitBtn.textContent = "🛡️ Enter Admin Panel";
       hintEl.textContent = customHint || (hasAdmin
-        ? "Apne Admin Email/Mobile aur Password se login karein."
-        : "Abhi koi Admin nahi bana hai — pehle 'Register' tab par apna pehla account banayein (wo automatically Admin banega!).");
+        ? "Sign in with your administrator email or mobile number and password."
+        : "No admin account exists yet. Switch to the Register tab to create the first Admin account.");
     } else if (mode === "register") {
       orb.textContent = "✨";
       title.textContent = "Create Account";
-      sub.textContent = "1-Time Registration • 12 Hours Auto-Login";
+      sub.textContent = "One-Time Registration • 12-Hour Session";
       submitBtn.textContent = "✨ Register & Continue";
       hintEl.textContent = customHint || (hasAdmin
-        ? "Ek baar register karo, phir 12 ghante tak bina dobara login kiye saare tools chalao!"
-        : "Pehla account register hote hi automatically ADMIN ban jayega.");
+        ? "Register once and stay signed in automatically for 12 hours."
+        : "The first registered account will automatically be granted Admin privileges.");
     } else {
       orb.textContent = "👤";
       title.textContent = "Welcome Back";
       sub.textContent = "Sign in to DocStudio Pro";
-      submitBtn.textContent = "🔓 Login Now";
-      hintEl.textContent = customHint || "Apna registered Email ya 10-digit Mobile number daalein.";
+      submitBtn.textContent = "🔓 Sign In";
+      hintEl.textContent = customHint || "Enter your registered email address or 10-digit mobile number.";
     }
     const errEl = document.getElementById("authErrorMsg");
     if (errEl) errEl.textContent = "";
@@ -374,11 +413,11 @@
     errEl.textContent = "";
 
     if (authMode === "register" && !name) {
-      errEl.textContent = "Apna Name zaroor daalein.";
+      errEl.textContent = "Please enter your full name.";
       return;
     }
     if (!identifier || password.length < 4) {
-      errEl.textContent = "Valid Email/Mobile aur kam se kam 4-character Password daalein.";
+      errEl.textContent = "Please enter a valid Email/Mobile and a password (min. 4 characters).";
       return;
     }
 
@@ -400,7 +439,7 @@
       });
       const data = await res.json();
       if (!res.ok || data.error) {
-        errEl.textContent = data.error || "Login/Register failed";
+        errEl.textContent = data.error || "Authentication failed. Please try again.";
         return;
       }
 
@@ -414,7 +453,7 @@
       window.showToast?.(`Welcome, ${currentUser.name}!`);
       if (nextTab) window.switchTab(nextTab);
     } catch {
-      errEl.textContent = "Network error — check internet.";
+      errEl.textContent = "Network error. Please check your internet connection.";
     } finally {
       btn.disabled = false;
       btn.textContent = prevTxt;
@@ -446,7 +485,13 @@
           noticeEl.classList.remove("show");
         }
       }
+
       syncAuthUI();
+
+      // Pop up big Alert Notice bubble immediately on site load if enabled by Admin
+      if (data.alertNotice && data.alertNotice.enabled && data.alertNotice.message) {
+        setTimeout(() => showSiteAlertPopup(data.alertNotice, false), 350);
+      }
     } catch {}
   }
   bootstrapApp();
@@ -456,7 +501,7 @@
     const portalsBox = document.getElementById("vacPortalsGrid");
     const listBox = document.getElementById("vacListBox");
     if (!portalsBox || !listBox) return;
-    listBox.innerHTML = `<div class="empty-state">Loading latest Sarkari vacancies...</div>`;
+    listBox.innerHTML = `<div class="empty-state">Loading latest government vacancies...</div>`;
 
     try {
       const res = await fetch("/api/vacancies");
@@ -467,7 +512,7 @@
           <span class="portal-badge">${p.badge || "PORTAL"}</span>
           <strong style="font-size:0.84rem;">${p.title}</strong>
         </a>
-      `).join("") || `<div class="empty-state">No portals</div>`;
+      `).join("") || `<div class="empty-state">No portals available.</div>`;
 
       const pinnedHtml = (data.pinned || []).map((v) => `
         <div class="vacancy-item" style="border-color:rgba(250,204,21,0.45);">
@@ -497,14 +542,14 @@
 
       listBox.innerHTML = (pinnedHtml + liveHtml) || `<div class="empty-state">No vacancies found right now.</div>`;
     } catch {
-      listBox.innerHTML = `<div class="empty-state">Unable to load live feed.</div>`;
+      listBox.innerHTML = `<div class="empty-state">Unable to load live feed. Please try again later.</div>`;
     }
   }
   window.loadVacancies = loadVacancies;
 
   window.askAiAboutVacancy = (title) => {
     if (requireLogin && !currentUser) {
-      openAuthModal("register", "AI Vacancy Info ke liye pehle Register ya Login karein.");
+      openAuthModal("register", "Please register or sign in to use AI Job Info.");
       return;
     }
     const fab = document.getElementById("aiFabBtn");
@@ -512,7 +557,7 @@
     const send = document.getElementById("aiSendBtn");
     if (fab && input && send) {
       fab.click();
-      input.value = `Is vacancy ke baare mein short details batao (Eligibility, Age Limit, Documents, Photo/Sign size): ${title}`;
+      input.value = `Give brief details for this vacancy (Eligibility, Age Limit, Required Documents, Photo/Sign size): ${title}`;
       send.click();
     }
   };
@@ -524,7 +569,7 @@
       const res = await fetch("/api/admin/overview");
       const data = await res.json();
       if (!res.ok) {
-        alert(data.error || "Admin access required");
+        alert(data.error || "Administrator access required.");
         window.switchTab("homeTab");
         return;
       }
@@ -536,6 +581,12 @@
 
       document.getElementById("admRequireLoginCheck").checked = Boolean(data.requireLogin);
       document.getElementById("admNoticeInput").value = data.notice || "";
+
+      const al = data.alertNotice || {};
+      document.getElementById("admAlertEnabled").checked = Boolean(al.enabled);
+      document.getElementById("admAlertTitle").value = al.title || "";
+      document.getElementById("admAlertType").value = al.type || "info";
+      document.getElementById("admAlertMessage").value = al.message || "";
 
       const byUser = {};
       (data.featureStats || []).forEach((st) => {
@@ -590,14 +641,14 @@
   window.loadAdminOverview = loadAdminOverview;
 
   window.admUserAction = async (userId, action) => {
-    if (action === "delete" && !confirm("Delete this user?")) return;
+    if (action === "delete" && !confirm("Are you sure you want to delete this user?")) return;
     const res = await fetch("/api/admin/user-action", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ userId, action })
     });
     const d = await res.json();
-    if (!res.ok) alert(d.error || "Action failed");
+    if (!res.ok) alert(d.error || "Action failed.");
     loadAdminOverview();
   };
 
@@ -610,7 +661,35 @@
       body: JSON.stringify({ requireLogin: requireLoginVal, notice: noticeVal })
     });
     bootstrapApp();
-    window.showToast?.("Settings saved!");
+    window.showToast?.("Site settings saved!");
+  };
+
+  window.admSaveAlert = async () => {
+    const enabled = document.getElementById("admAlertEnabled").checked;
+    const title = document.getElementById("admAlertTitle").value.trim() || "Important Notice";
+    const type = document.getElementById("admAlertType").value;
+    const message = document.getElementById("admAlertMessage").value.trim();
+
+    if (enabled && !message) {
+      alert("Please enter an alert message before enabling the popup.");
+      return;
+    }
+
+    const res = await fetch("/api/admin/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ alertNotice: { enabled, title, type, message } })
+    });
+    if (res.ok) {
+      window.showToast?.(enabled ? "Alert Popup published!" : "Alert Popup disabled.");
+    }
+  };
+
+  window.previewAdminAlert = () => {
+    const title = document.getElementById("admAlertTitle").value.trim() || "Important Notice";
+    const type = document.getElementById("admAlertType").value;
+    const message = document.getElementById("admAlertMessage").value.trim() || "This is a preview of how your alert bubble popup will look to visitors.";
+    showSiteAlertPopup({ enabled: true, title, type, message, version: 0 }, true);
   };
 
   window.admAddLink = async () => {
@@ -624,12 +703,12 @@
       body: JSON.stringify({ title, url, category, badge })
     });
     const d = await res.json();
-    if (!res.ok) return alert(d.error || "Error");
+    if (!res.ok) return alert(d.error || "Could not add link.");
     document.getElementById("admLinkTitle").value = "";
     document.getElementById("admLinkUrl").value = "";
     document.getElementById("admLinkBadge").value = "";
     loadAdminOverview();
-    window.showToast?.("Link added!");
+    window.showToast?.("Link added successfully!");
   };
 
   window.admDeleteLink = async (id) => {
