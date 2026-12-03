@@ -1,8 +1,71 @@
 (function () {
   const TOKEN_KEY = "docstudio_token";
-  let currentUser = null;
-  let requireLogin = false;
-  let authMode = "login";
+  const USER_CACHE_KEY = "docstudio_user";
+
+  // Dual storage (localStorage + 12-hour Cookie) so session persists smoothly for 12+ hours
+  function getSavedToken() {
+    let t = "";
+    try { t = localStorage.getItem(TOKEN_KEY) || ""; } catch {}
+    if (!t) {
+      const m = document.cookie.match(/(?:^|;\s*)docstudio_token=([^;]+)/);
+      if (m) t = decodeURIComponent(m[1]);
+    }
+    return t;
+  }
+
+  function saveSession(token, user) {
+    if (token) {
+      try { localStorage.setItem(TOKEN_KEY, token); } catch {}
+      document.cookie = `docstudio_token=${encodeURIComponent(token)}; path=/; max-age=43200; SameSite=Lax`;
+    }
+    if (user) {
+      try { localStorage.setItem(USER_CACHE_KEY, JSON.stringify(user)); } catch {}
+    }
+  }
+
+  function clearSession() {
+    try {
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(USER_CACHE_KEY);
+    } catch {}
+    document.cookie = "docstudio_token=; path=/; max-age=0; SameSite=Lax";
+  }
+
+  function getCachedUser() {
+    try {
+      const raw = localStorage.getItem(USER_CACHE_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // Restore instant cached session so page never flashes logged-out
+  let currentUser = getSavedToken() ? getCachedUser() : null;
+  let requireLogin = true; // Mandatory registration/login by default!
+  let hasAdmin = true;
+  let authMode = "login"; // 'login' | 'register' | 'admin'
+  let pendingTabAfterAuth = null;
+
+  // Automatically attach Bearer token to ALL /api/ requests (including AI Chat & OCR)
+  const _origFetch = window.fetch.bind(window);
+  window.fetch = async function (input, init = {}) {
+    const url = typeof input === "string" ? input : (input && input.url) || "";
+    if (url.startsWith("/api/")) {
+      const token = getSavedToken();
+      if (token) {
+        const headers = new Headers(init.headers || (input instanceof Request ? input.headers : undefined));
+        if (!headers.has("Authorization")) headers.set("Authorization", `Bearer ${token}`);
+        init = { ...init, headers };
+      }
+      const res = await _origFetch(input, init);
+      if (res.status === 401 && !url.startsWith("/api/auth/")) {
+        openAuthModal("register", "Is feature ko use karne ke liye pehle Register ya Login karein.");
+      }
+      return res;
+    }
+    return _origFetch(input, init);
+  };
 
   const EXTRA_TITLES = {
     ocrTab: "Gemini Smart OCR",
@@ -11,13 +74,21 @@
     adminTab: "Admin Control Panel"
   };
 
-  // Enhance window.switchTab with extra titles + optional login gate + view tracking
+  // Block ALL tool tabs until registered/logged in (when requireLogin is active)
   const origSwitchTab = window.switchTab;
   window.switchTab = function (tabId, btn) {
-    if (requireLogin && !currentUser && tabId !== "homeTab" && tabId !== "vacancyTab") {
-      openAuthModal("login", "Is tool ko chalane ke liye pehle Login karein.");
+    if (tabId === "adminTab") {
+      if (!currentUser || currentUser.role !== "admin") {
+        pendingTabAfterAuth = "adminTab";
+        openAuthModal("admin", "Admin Panel kholne ke liye Admin account se login karein.");
+        return;
+      }
+    } else if (requireLogin && !currentUser && tabId !== "homeTab") {
+      pendingTabAfterAuth = tabId;
+      openAuthModal("register", "Koi bhi tool chalane ke liye pehle free Register ya Login karein.");
       return;
     }
+
     if (origSwitchTab) origSwitchTab(tabId, btn);
     const titleEl = document.getElementById("activeToolTitle");
     if (titleEl && EXTRA_TITLES[tabId]) titleEl.textContent = EXTRA_TITLES[tabId];
@@ -25,21 +96,27 @@
     if (tabId === "adminTab") loadAdminOverview();
   };
 
+  // Block AI Chat open buttons too if not logged in
+  document.addEventListener("click", (e) => {
+    const trigger = e.target.closest("#aiFabBtn, #navAiBtn");
+    if (trigger && requireLogin && !currentUser) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      openAuthModal("register", "Gemini AI Chat chalane ke liye pehle Register ya Login karein.");
+    }
+  }, true);
+
   // ---------------- TRACKING HELPER ----------------
   function trackFeatureUsage(feature, action, photos = 0, meta = "") {
-    const token = localStorage.getItem(TOKEN_KEY);
-    const headers = { "Content-Type": "application/json" };
-    if (token) headers.Authorization = `Bearer ${token}`;
     fetch("/api/track", {
       method: "POST",
-      headers,
+      headers: { "Content-Type": "application/json" },
       keepalive: true,
       body: JSON.stringify({ feature, action, photos, meta })
     }).catch(() => {});
   }
   window.trackFeatureUsage = trackFeatureUsage;
 
-  // Hook into existing tool Export/Print buttons to track exact Passport photo counts & feature usage
   function computePassportPhotoCount() {
     const mode = Number(document.querySelector("#ppModeGroup .pill-btn.active")?.dataset.ppmode || 1);
     const rows = Number(document.querySelector("#ppRowTemplates .pill-btn.active")?.dataset.rows || 1);
@@ -66,15 +143,11 @@
     }
   }, true);
 
-  // Also hook global export functions for Aadhaar, CardPrint, Multi
   setTimeout(() => {
     ["downloadAadhaarPDF", "downloadAadhaarJPG", "printAadhaar"].forEach((fn) => {
       if (typeof window[fn] === "function") {
         const orig = window[fn];
-        window[fn] = function (...a) {
-          trackFeatureUsage("aadhaar", fn, 0);
-          return orig.apply(this, a);
-        };
+        window[fn] = function (...a) { trackFeatureUsage("aadhaar", fn, 0); return orig.apply(this, a); };
       }
     });
     ["downloadCardPrintPDF", "downloadCardPrintJPG", "printCardPrintA4"].forEach((fn) => {
@@ -90,35 +163,37 @@
     ["downloadMultiPDF", "downloadMultiJPGs", "printMultiPages"].forEach((fn) => {
       if (typeof window[fn] === "function") {
         const orig = window[fn];
-        window[fn] = function (...a) {
-          trackFeatureUsage("multi", fn, 0);
-          return orig.apply(this, a);
-        };
+        window[fn] = function (...a) { trackFeatureUsage("multi", fn, 0); return orig.apply(this, a); };
       }
     });
   }, 1500);
 
-  // ---------------- AUTH UI ----------------
+  // ---------------- NAVBAR AUTH & SEPARATE ADMIN LOGIN ----------------
   function syncAuthUI() {
     const authBtn = document.getElementById("navAuthBtn");
     const adminBtn = document.getElementById("navAdminBtn");
     if (authBtn) {
-      authBtn.textContent = currentUser ? `👤 ${currentUser.name.split(" ")[0]} (Logout)` : "👤 Login";
+      authBtn.textContent = currentUser ? `👤 ${currentUser.name.split(" ")[0]} • Logout` : "👤 Login";
     }
     if (adminBtn) {
-      adminBtn.classList.toggle("show", Boolean(currentUser && currentUser.role === "admin"));
+      if (currentUser && currentUser.role === "admin") {
+        adminBtn.textContent = "🛡️ Admin Panel";
+        adminBtn.classList.add("is-admin");
+      } else {
+        adminBtn.textContent = "🛡️ Admin Login";
+        adminBtn.classList.remove("is-admin");
+      }
     }
   }
+  syncAuthUI();
 
   window.onNavAuthClick = () => {
     if (currentUser) {
       if (confirm(`Logout from ${currentUser.name}?`)) {
-        localStorage.removeItem(TOKEN_KEY);
+        clearSession();
         currentUser = null;
         syncAuthUI();
-        if (document.getElementById("adminTab")?.classList.contains("active")) {
-          window.switchTab("homeTab");
-        }
+        window.switchTab("homeTab");
         window.showToast?.("Logged out");
       }
     } else {
@@ -126,58 +201,161 @@
     }
   };
 
-  function openAuthModal(mode = "login", hint = "") {
+  window.onNavAdminClick = () => {
+    if (currentUser && currentUser.role === "admin") {
+      window.switchTab("adminTab");
+    } else {
+      pendingTabAfterAuth = "adminTab";
+      openAuthModal("admin");
+    }
+  };
+
+  // ---------------- iOS 3D COIN-FLIP MODAL ----------------
+  function applyAuthModeUI(mode, customHint = "") {
     authMode = mode;
-    document.getElementById("authModal").classList.add("open");
+    const card = document.getElementById("authCard");
+    const orb = document.getElementById("authOrb");
+    const title = document.getElementById("authModalTitle");
+    const sub = document.getElementById("authModalSub");
+    const nameWrap = document.getElementById("authNameWrap");
+    const hintEl = document.getElementById("authHintText");
+    const submitBtn = document.getElementById("authSubmitBtn");
+
+    card.classList.toggle("admin-theme", mode === "admin");
     document.getElementById("authModeLoginBtn").classList.toggle("active", mode === "login");
     document.getElementById("authModeRegBtn").classList.toggle("active", mode === "register");
-    document.getElementById("authNameWrap").style.display = mode === "register" ? "block" : "none";
-    document.getElementById("authSubmitBtn").textContent = mode === "register" ? "Create Account" : "Login";
-    document.getElementById("authErrorMsg").textContent = hint || "";
+    document.getElementById("authModeAdminBtn").classList.toggle("active", mode === "admin");
+
+    nameWrap.style.display = mode === "register" ? "block" : "none";
+
+    if (mode === "admin") {
+      orb.textContent = "🛡️";
+      title.textContent = "Admin Login";
+      sub.textContent = "Authorized Cyber Cafe Admin Only";
+      submitBtn.textContent = "🛡️ Enter Admin Panel";
+      hintEl.textContent = customHint || (hasAdmin
+        ? "Apne Admin Email/Mobile aur Password se login karein."
+        : "Abhi koi Admin nahi bana hai — pehle 'Register' tab par jaakar apna pehla account banayein (wo automatically Admin banega!).");
+    } else if (mode === "register") {
+      orb.textContent = "✨";
+      title.textContent = "Create Account";
+      sub.textContent = "1-Time Registration • 12 Hours Auto-Login";
+      submitBtn.textContent = "✨ Register & Continue";
+      hintEl.textContent = customHint || (hasAdmin
+        ? "Ek baar register karo, phir 12 ghante tak bina dobara login kiye saare tools chalao!"
+        : "Pehla account register hote hi automatically ADMIN ban jayega.");
+    } else {
+      orb.textContent = "👤";
+      title.textContent = "Welcome Back";
+      sub.textContent = "Sign in to DocStudio Pro";
+      submitBtn.textContent = "🔓 Login Now";
+      hintEl.textContent = customHint || "Apna registered Email ya 10-digit Mobile number daalein.";
+    }
+    document.getElementById("authErrorMsg").textContent = "";
+  }
+
+  function openAuthModal(mode = "login", hint = "") {
+    const modal = document.getElementById("authModal");
+    const card = document.getElementById("authCard");
+    applyAuthModeUI(mode, hint);
+    card.classList.remove("coin-flip", "coin-enter");
+    void card.offsetWidth;
+    card.classList.add("coin-enter");
+    modal.classList.add("open");
   }
   window.openAuthModal = openAuthModal;
-  window.closeAuthModal = () => document.getElementById("authModal").classList.remove("open");
-  window.setAuthMode = (m) => openAuthModal(m);
+
+  window.closeAuthModal = () => {
+    document.getElementById("authModal").classList.remove("open");
+    pendingTabAfterAuth = null;
+  };
+
+  window.setAuthMode = (mode) => {
+    if (mode === authMode) return;
+    const card = document.getElementById("authCard");
+    card.classList.remove("coin-enter", "coin-flip");
+    void card.offsetWidth;
+    card.classList.add("coin-flip");
+    // Swap fields smoothly mid-flip (like flipping a coin to the other face!)
+    setTimeout(() => applyAuthModeUI(mode), 220);
+  };
+
+  window.toggleAuthPassEye = () => {
+    const inp = document.getElementById("authPassInput");
+    inp.type = inp.type === "password" ? "text" : "password";
+  };
 
   window.submitAuthForm = async () => {
     const name = document.getElementById("authNameInput").value.trim();
     const identifier = document.getElementById("authIdInput").value.trim();
-    const password = document.getElementById("authPassInput").value;
+    const password = document.getElementById("authPassInput").value.trim();
     const errEl = document.getElementById("authErrorMsg");
+    const btn = document.getElementById("authSubmitBtn");
     errEl.textContent = "";
 
+    if (authMode === "register" && !name) {
+      errEl.textContent = "Apna Name zaroor daalein.";
+      return;
+    }
+    if (!identifier || password.length < 4) {
+      errEl.textContent = "Valid Email/Mobile aur kam se kam 4-character Password daalein.";
+      return;
+    }
+
     const endpoint = authMode === "register" ? "/api/auth/register" : "/api/auth/login";
+    btn.disabled = true;
+    const prevTxt = btn.textContent;
+    btn.textContent = "⏳ Please wait...";
+
     try {
       const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, identifier, password })
+        body: JSON.stringify({
+          name,
+          identifier,
+          password,
+          adminOnly: authMode === "admin"
+        })
       });
       const data = await res.json();
       if (!res.ok || data.error) {
-        errEl.textContent = data.error || "Failed";
+        errEl.textContent = data.error || "Login/Register failed";
         return;
       }
-      localStorage.setItem(TOKEN_KEY, data.token);
+
+      saveSession(data.token, data.user);
       currentUser = data.user;
+      if (currentUser.role === "admin") hasAdmin = true;
       syncAuthUI();
+
+      const nextTab = authMode === "admin" ? "adminTab" : pendingTabAfterAuth;
       window.closeAuthModal();
       window.showToast?.(`Welcome, ${currentUser.name}!`);
+      if (nextTab) window.switchTab(nextTab);
     } catch {
-      errEl.textContent = "Network error";
+      errEl.textContent = "Network error — check internet.";
+    } finally {
+      btn.disabled = false;
+      btn.textContent = prevTxt;
     }
   };
 
-  // ---------------- BOOTSTRAP (User + Notice + Portals) ----------------
+  // ---------------- BOOTSTRAP ----------------
   async function bootstrapApp() {
     try {
-      const headers = {};
-      const token = localStorage.getItem(TOKEN_KEY);
-      if (token) headers.Authorization = `Bearer ${token}`;
-      const res = await fetch("/api/public/bootstrap", { headers });
+      const res = await fetch("/api/public/bootstrap");
       const data = await res.json();
-      currentUser = data.user || null;
-      requireLogin = Boolean(data.requireLogin);
+      requireLogin = data.requireLogin !== false;
+      hasAdmin = Boolean(data.hasAdmin);
+
+      if (data.user) {
+        currentUser = data.user;
+        saveSession(data.refreshedToken || getSavedToken(), data.user);
+      } else if (data.tokenInvalid) {
+        clearSession();
+        currentUser = null;
+      }
 
       const noticeEl = document.getElementById("siteNoticeBar");
       if (noticeEl) {
@@ -257,12 +435,9 @@
 
   // ---------------- ADMIN PANEL ----------------
   async function loadAdminOverview() {
-    const token = localStorage.getItem(TOKEN_KEY);
-    if (!token) return;
+    if (!getSavedToken()) return;
     try {
-      const res = await fetch("/api/admin/overview", {
-        headers: { Authorization: `Bearer ${token}` }
-      });
+      const res = await fetch("/api/admin/overview");
       const data = await res.json();
       if (!res.ok) {
         alert(data.error || "Admin access required");
@@ -278,7 +453,6 @@
       document.getElementById("admRequireLoginCheck").checked = Boolean(data.requireLogin);
       document.getElementById("admNoticeInput").value = data.notice || "";
 
-      // Map per-user feature breakdown
       const byUser = {};
       (data.featureStats || []).forEach((st) => {
         if (!byUser[st.user_id]) byUser[st.user_id] = [];
@@ -333,10 +507,9 @@
 
   window.admUserAction = async (userId, action) => {
     if (action === "delete" && !confirm("Delete this user?")) return;
-    const token = localStorage.getItem(TOKEN_KEY);
     const res = await fetch("/api/admin/user-action", {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ userId, action })
     });
     const d = await res.json();
@@ -345,12 +518,11 @@
   };
 
   window.admSaveSettings = async () => {
-    const token = localStorage.getItem(TOKEN_KEY);
     const requireLoginVal = document.getElementById("admRequireLoginCheck").checked;
     const noticeVal = document.getElementById("admNoticeInput").value;
     await fetch("/api/admin/settings", {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ requireLogin: requireLoginVal, notice: noticeVal })
     });
     bootstrapApp();
@@ -358,14 +530,13 @@
   };
 
   window.admAddLink = async () => {
-    const token = localStorage.getItem(TOKEN_KEY);
     const title = document.getElementById("admLinkTitle").value.trim();
     const url = document.getElementById("admLinkUrl").value.trim();
     const category = document.getElementById("admLinkCat").value;
     const badge = document.getElementById("admLinkBadge").value.trim();
     const res = await fetch("/api/admin/links", {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ title, url, category, badge })
     });
     const d = await res.json();
@@ -378,11 +549,7 @@
   };
 
   window.admDeleteLink = async (id) => {
-    const token = localStorage.getItem(TOKEN_KEY);
-    await fetch(`/api/admin/links?id=${id}`, {
-      method: "DELETE",
-      headers: { Authorization: `Bearer ${token}` }
-    });
+    await fetch(`/api/admin/links?id=${id}`, { method: "DELETE" });
     loadAdminOverview();
   };
 })();
