@@ -8,6 +8,7 @@
     "cardPrintTab",
     "aadhaarTab",
     "passportTab",
+    "pdfEditorTab",
     "pdfSplitTab",
     "ocrTab",
     "multiTab",
@@ -18,6 +19,7 @@
     cardPrintTab: "Card Print (PDF)",
     aadhaarTab: "Aadhaar (A4)",
     passportTab: "Passport Photo Studio",
+    pdfEditorTab: "PDF & JPG Text Editor",
     pdfSplitTab: "PDF Split & Merge Studio",
     ocrTab: "Gemini Smart OCR",
     multiTab: "Multi-Page A4",
@@ -71,7 +73,6 @@
   let pendingTabAfterAuth = null;
   let activeAlertVersion = 0;
 
-  // Auto-attach Bearer token on all /api/ requests
   const _origFetch = window.fetch.bind(window);
   window.fetch = async function (input, init = {}) {
     const url = typeof input === "string" ? input : (input && input.url) || "";
@@ -327,7 +328,6 @@
     }
   };
 
-  // ---------------- iOS 3D COIN-FLIP MODAL (100% ENGLISH) ----------------
   function applyAuthModeUI(mode, customHint = "") {
     authMode = mode;
     const card = document.getElementById("authCard");
@@ -460,7 +460,6 @@
     }
   };
 
-  // ---------------- BOOTSTRAP ----------------
   async function bootstrapApp() {
     try {
       const res = await fetch("/api/public/bootstrap");
@@ -488,7 +487,6 @@
 
       syncAuthUI();
 
-      // Pop up big Alert Notice bubble immediately on site load if enabled by Admin
       if (data.alertNotice && data.alertNotice.enabled && data.alertNotice.message) {
         setTimeout(() => showSiteAlertPopup(data.alertNotice, false), 350);
       }
@@ -496,7 +494,6 @@
   }
   bootstrapApp();
 
-  // ---------------- SARKARI VACANCIES & PORTALS ----------------
   async function loadVacancies() {
     const portalsBox = document.getElementById("vacPortalsGrid");
     const listBox = document.getElementById("vacListBox");
@@ -562,7 +559,6 @@
     }
   };
 
-  // ---------------- ADMIN PANEL ----------------
   async function loadAdminOverview() {
     if (!getSavedToken()) return;
     try {
