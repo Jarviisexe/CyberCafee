@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>DocStudio Pro — Dark SaaS Print & Document Suite</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@400;600;700&family=Noto+Serif+Devanagari:wght@400;600;700&display=swap" />
   <link rel="stylesheet" href="css/style.css" />
   <link rel="stylesheet" href="css/chatbot.css" />
   <link rel="stylesheet" href="css/extras.css" />
@@ -53,6 +54,15 @@
           </div>
           <h3>Card Print (PDF)</h3>
           <p>Unlock password e-Aadhaar PDF, auto-crop bottom scissor card (1–3 cards on A4) &amp; resize borders.</p>
+        </div>
+
+        <div class="bento-card" onclick="switchTab('pdfEditorTab')">
+          <span class="bento-main-badge" style="background:linear-gradient(135deg,#f59e0b,#ec4899);">PRO</span>
+          <div class="bento-icon">
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+          </div>
+          <h3>PDF &amp; JPG Text Editor</h3>
+          <p>Edit Hindi &amp; English text on PDF (password unlock supported) or JPG with auto background &amp; ink match.</p>
         </div>
 
         <div class="bento-card" onclick="switchTab('aadhaarTab')">
@@ -145,6 +155,166 @@
     </div>
     <span class="active-tool-label" id="activeToolTitle">Tool</span>
   </div>
+
+  <!-- NEW TAB: PDF & JPG TEXT EDITOR (HINDI + ENGLISH + PASSWORD PDF) -->
+  <section id="pdfEditorTab" class="tab-view">
+    <div class="info-strip">
+      <div class="info-strip-title">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+        High-Quality PDF &amp; JPG Text Editor
+      </div>
+      <div class="info-badges">
+        <span class="info-chip">Hindi (देवनागरी) + English</span>
+        <span class="info-chip">Password PDF Unlock</span>
+        <span class="info-chip">Auto BG &amp; Ink Match</span>
+      </div>
+    </div>
+
+    <div class="workspace">
+      <aside class="panel">
+        <div class="section-header">
+          <span class="step-title"><span class="step-num">01</span> Upload PDF or JPG</span>
+          <button class="mini-btn danger" id="peClearBtn" style="flex:0; padding:4px 10px; display:none;" onclick="peClearFile()">Clear</button>
+        </div>
+
+        <input type="file" id="peFileInput" accept=".pdf,application/pdf,image/*" hidden />
+        <div class="drop-zone" id="peDropZone">
+          <div class="drop-icon">✏️</div>
+          <div class="drop-title">Upload PDF (Locked OK) or JPG / PNG</div>
+          <div class="drop-sub">Click PDF text directly or drag over image text to edit</div>
+        </div>
+
+        <div class="file-meta-card" id="peFileMeta">
+          <div class="file-meta-info">
+            <div class="file-meta-name" id="peFileName">document.pdf</div>
+            <div class="file-meta-sub" id="peFileSub">Ready</div>
+          </div>
+          <div id="pePageNav" style="display:none; align-items:center; gap:6px;">
+            <button class="mini-btn" style="padding:4px 8px;" onclick="peChangePage(-1)">◀</button>
+            <span id="pePageLabel" style="font-size:0.74rem; font-weight:700; white-space:nowrap;">Page 1 / 1</span>
+            <button class="mini-btn" style="padding:4px 8px;" onclick="peChangePage(1)">▶</button>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <div class="section-header" style="margin-bottom:6px;">
+            <span class="step-title"><span class="step-num">02</span> Editor Mode</span>
+            <button class="mini-btn" style="flex:0; padding:4px 9px;" onclick="peUndo()">↶ Undo</button>
+          </div>
+          <div class="pill-group" id="peModeGroup">
+            <button class="pill-btn active" data-pemode="detect" onclick="setPeMode('detect')">✏️ Edit PDF Text</button>
+            <button class="pill-btn" data-pemode="replace" onclick="setPeMode('replace')">⬜ Replace Area</button>
+            <button class="pill-btn" data-pemode="add" onclick="setPeMode('add')">➕ Add Text</button>
+            <button class="pill-btn" data-pemode="preview" onclick="setPeMode('preview')">👁️ Clean Preview</button>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <span class="step-title"><span class="step-num">03</span> Text &amp; Exact Style Match</span>
+
+          <div id="peNoSelMsg" class="ios-hint-pill mt-8" style="color:#cbd5e1;">
+            Click any highlighted text on a PDF, or drag a rectangle over text on a JPG/Scan to replace it seamlessly.
+          </div>
+
+          <div id="peInspectorBox" style="display:none; margin-top:10px;">
+            <textarea id="peTextInput" class="admin-textarea" style="min-height:66px;" placeholder="Type English or Hindi (हिन्दी) text..." oninput="peUpdateField('text', this.value)"></textarea>
+
+            <div class="input-row mt-8">
+              <select id="peFontSelect" class="select-input" onchange="peUpdateField('fontFamily', this.value)">
+                <option value="Arial, Helvetica, sans-serif">Arial / Sans (English)</option>
+                <option value='"Noto Sans Devanagari"'>Noto Sans (Hindi हिन्दी)</option>
+                <option value='"Noto Serif Devanagari"'>Noto Serif (Hindi Formal)</option>
+                <option value='"Times New Roman", Georgia, serif'>Times New Roman (Serif)</option>
+                <option value='Calibri, "Segoe UI", sans-serif'>Calibri / Segoe UI</option>
+                <option value='"Courier New", monospace'>Courier New (Mono)</option>
+              </select>
+            </div>
+
+            <div class="input-row mt-8">
+              <input type="number" id="peSizeNum" class="text-input" style="width:74px;" step="0.5" min="6" oninput="peUpdateField('fontSize', this.value)" title="Font Size" />
+              <input type="range" id="peSizeSlider" min="8" max="120" step="0.5" style="flex:1; accent-color:#8b5cf6;" oninput="peUpdateField('fontSize', this.value)" />
+              <button class="mini-btn" id="peBoldBtn" style="flex:0; padding:6px 10px;" onclick="peUpdateField('bold')"><b>B</b></button>
+              <button class="mini-btn" id="peItalicBtn" style="flex:0; padding:6px 10px;" onclick="peUpdateField('italic')"><i>I</i></button>
+            </div>
+
+            <div class="input-row mt-8">
+              <select id="peAlignSelect" class="select-input" onchange="peUpdateField('align', this.value)">
+                <option value="left">Align Left</option>
+                <option value="center">Align Center</option>
+                <option value="right">Align Right</option>
+              </select>
+              <select id="peBgModeSelect" class="select-input" onchange="peUpdateField('bgMode', this.value)">
+                <option value="auto">BG: Auto Seamless</option>
+                <option value="solid">BG: Custom Color</option>
+                <option value="transparent">BG: Transparent</option>
+              </select>
+            </div>
+
+            <div class="pe-color-row">
+              <span>Ink Color: <input type="color" id="peTextColor" class="pe-color-input" onchange="peUpdateField('textColor', this.value)" /></span>
+              <span>BG Color: <input type="color" id="peBgColor" class="pe-color-input" onchange="peUpdateField('bgColor', this.value)" /></span>
+              <button class="mini-btn" style="flex:0; padding:5px 9px;" onclick="peReSampleColors()">🎯 Auto Match</button>
+            </div>
+
+            <div class="slider-row">
+              <span>Spacing</span>
+              <input type="range" id="peSpacingSlider" min="-2" max="8" step="0.2" value="0" oninput="peUpdateField('letterSpacing', this.value)" />
+              <span id="peSpacingVal" class="val-tag">0px</span>
+            </div>
+
+            <div class="slider-row">
+              <span>Ink Blend</span>
+              <input type="range" id="peOpacitySlider" min="50" max="100" value="96" oninput="peUpdateField('opacity', this.value)" />
+              <span id="peOpacityVal" class="val-tag">96%</span>
+            </div>
+
+            <div class="slider-row">
+              <span>Edge Soft</span>
+              <input type="range" id="peFeatherSlider" min="0" max="4" step="0.2" value="1.2" oninput="peUpdateField('feather', this.value)" />
+            </div>
+
+            <div class="pe-nudge-grid">
+              <button class="mini-btn" onclick="peNudge(-1, 0)" title="Left 1px">◀</button>
+              <button class="mini-btn" onclick="peNudge(0, -1)" title="Up 1px">▲</button>
+              <button class="mini-btn" onclick="peNudge(0, 1)" title="Down 1px">▼</button>
+              <button class="mini-btn" onclick="peNudge(1, 0)" title="Right 1px">▶</button>
+              <button class="mini-btn" onclick="peDuplicateSelected()" title="Duplicate">⧉</button>
+              <button class="mini-btn danger" onclick="peDeleteSelected()" title="Delete">✕</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="action-bar">
+          <button class="btn-main btn-danger" id="peExportPdfBtn" onclick="peExportPDF()" disabled>📄 Export HD PDF</button>
+          <button class="btn-main btn-primary" id="peExportJpgBtn" onclick="peExportJPG()" disabled>🖼️ Export HD JPG</button>
+          <button class="btn-main btn-success span-2" id="pePrintBtn" onclick="pePrintPage()" disabled>🖨️ Print Current Page</button>
+        </div>
+      </aside>
+
+      <div class="panel studio-panel">
+        <div class="studio-toolbar">
+          <div>
+            <strong>Live Document Canvas</strong>
+            <span class="studio-meta">Drag box to move • Arrow keys for 1px alignment</span>
+          </div>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span style="font-size:0.75rem; color:#94a3b8;">Zoom</span>
+            <input type="range" min="50" max="220" value="100" style="width:95px; accent-color:#38bdf8;" oninput="onPeZoomChange(this.value)" />
+            <span id="peZoomVal" class="studio-badge">100%</span>
+          </div>
+        </div>
+
+        <div class="pe-stage" id="peStage">
+          <div class="resize-empty" id="peEmptyState" style="padding:80px 20px;">
+            Upload a PDF (password protected supported) or JPG/PNG image to edit Hindi &amp; English text seamlessly.
+          </div>
+          <div class="pe-canvas-wrap" id="peCanvasWrap">
+            <canvas id="peCanvas"></canvas>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
 
   <!-- TAB 1: AADHAAR CARD MODE -->
   <section id="aadhaarTab" class="tab-view">
@@ -671,7 +841,6 @@
           <button class="btn-main btn-primary full-width mt-8" onclick="admSaveSettings()">Save Site Settings</button>
         </div>
 
-        <!-- NEW: BIG BUBBLE ALERT NOTICE POPUP MANAGER -->
         <div class="control-group mt-14">
           <div class="section-header" style="margin-bottom:6px;">
             <span class="step-title"><span class="step-num">02</span> 🚨 Alert Notice Popup</span>
@@ -1072,7 +1241,31 @@
   </div>
 </div>
 
-<!-- PDF Password Modal -->
+<!-- PDF Text Editor Password Unlock Modal -->
+<div class="modal-backdrop" id="pePwdModal">
+  <div class="pwd-modal-card">
+    <div class="modal-header">
+      <h3>🔒 Unlock Protected PDF</h3>
+      <button class="btn-close" onclick="cancelPePassword()">✕</button>
+    </div>
+    <div class="pwd-modal-body">
+      <p class="pwd-hint">
+        This PDF is password protected. Please enter the password to open and edit it.
+      </p>
+      <div class="filename-wrap mt-10">
+        <input type="password" id="pePwdInput" placeholder="Enter PDF password..." onkeydown="if(event.key==='Enter') submitPePassword()" />
+        <button type="button" class="ext-badge" onclick="togglePePwdEye()" style="cursor:pointer; border:none;">👁️</button>
+      </div>
+      <div id="pePwdError" class="pwd-error"></div>
+      <div class="action-bar mt-14">
+        <button class="btn-main btn-dark" onclick="cancelPePassword()">Cancel</button>
+        <button class="btn-main btn-primary" onclick="submitPePassword()">🔓 Unlock PDF</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Card Print PDF Password Modal -->
 <div class="modal-backdrop" id="cpPwdModal">
   <div class="pwd-modal-card">
     <div class="modal-header">
@@ -1143,6 +1336,7 @@
 <script src="js/chatbot.js"></script>
 <script src="js/ocr.js"></script>
 <script src="js/pdfsplit.js"></script>
+<script src="js/pdfeditor.js"></script>
 <script src="js/auth-admin.js"></script>
 </body>
 </html>
