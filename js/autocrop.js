@@ -1,15 +1,11 @@
 (function () {
-  // Send crisp 1024px image so thin card borders & corners stay razor-clear for Gemini 3.8
-  function imgToHdBase64(img, maxDim = 1024) {
+  function imgToTinyBase64(img, maxDim = 448) {
     const sc = Math.min(1, maxDim / Math.max(img.width, img.height));
     const c = document.createElement('canvas');
-    c.width = Math.max(128, Math.round(img.width * sc));
-    c.height = Math.max(128, Math.round(img.height * sc));
-    const ctx = c.getContext('2d');
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(img, 0, 0, c.width, c.height);
-    return c.toDataURL('image/jpeg', 0.88).split(',')[1];
+    c.width = Math.max(64, Math.round(img.width * sc));
+    c.height = Math.max(64, Math.round(img.height * sc));
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.74).split(',')[1];
   }
 
   function polyArea(q) {
@@ -21,19 +17,6 @@
     return Math.abs(a) / 2;
   }
 
-  function isConvexQuad(q) {
-    let sign = 0;
-    for (let i = 0; i < 4; i++) {
-      const a = q[i], b = q[(i + 1) % 4], c = q[(i + 2) % 4];
-      const cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
-      if (Math.abs(cross) < 1e-3) return false;
-      const s = cross > 0 ? 1 : -1;
-      if (sign === 0) sign = s;
-      else if (sign !== s) return false;
-    }
-    return true;
-  }
-
   function intersectLines(p1, p2, p3, p4) {
     const a1 = p2.y - p1.y, b1 = p1.x - p2.x, c1 = a1 * p1.x + b1 * p1.y;
     const a2 = p4.y - p3.y, b2 = p3.x - p4.x, c2 = a2 * p3.x + b2 * p3.y;
@@ -42,8 +25,7 @@
     return { x: (b2 * c1 - b1 * c2) / det, y: (a1 * c2 - a2 * c1) / det };
   }
 
-  // PRO LAYER 2: Wide (±9%) + Angle-Sweep (±4.5°) + RGB Color-Polarity Sub-Pixel Border Locker
-  function lockQuadRazorTight(img, corners) {
+  function snapQuadToSharpEdges(img, corners) {
     const W = img.width, H = img.height;
     const scale = Math.min(1, 560 / Math.max(W, H));
     const aw = Math.max(80, Math.round(W * scale));
@@ -55,153 +37,62 @@
     ctx.drawImage(img, 0, 0, aw, ah);
     const data = ctx.getImageData(0, 0, aw, ah).data;
 
-    const sampleRGB = (x, y) => {
+    const gray = new Float32Array(aw * ah);
+    for (let i = 0; i < aw * ah; i++) {
+      const p = i * 4;
+      gray[i] = 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2];
+    }
+
+    const sampleGray = (x, y) => {
       const ix = Math.max(0, Math.min(aw - 1, Math.round(x)));
       const iy = Math.max(0, Math.min(ah - 1, Math.round(y)));
-      const p = (iy * aw + ix) * 4;
-      return [data[p], data[p + 1], data[p + 2]];
+      return gray[iy * aw + ix];
     };
 
     const q = corners.map((p) => ({ x: p.x * scale, y: p.y * scale }));
     const cx = (q[0].x + q[1].x + q[2].x + q[3].x) / 4;
     const cy = (q[0].y + q[1].y + q[2].y + q[3].y) / 4;
 
-    // 1. Learn true card paper interior color (75th percentile inside central 50% of Gemini quad)
-    const rs = [], gs = [], bs = [];
-    for (let u = 0.25; u <= 0.75; u += 0.125) {
-      for (let v = 0.25; v <= 0.75; v += 0.125) {
-        const topX = q[0].x + (q[1].x - q[0].x) * u;
-        const topY = q[0].y + (q[1].y - q[0].y) * u;
-        const botX = q[3].x + (q[2].x - q[3].x) * u;
-        const botY = q[3].y + (q[2].y - q[3].y) * u;
-        const px = topX + (botX - topX) * v;
-        const py = topY + (botY - topY) * v;
-        const [r, g, b] = sampleRGB(px, py);
-        rs.push(r); gs.push(g); bs.push(b);
-      }
-    }
-    rs.sort((a, b) => a - b); gs.sort((a, b) => a - b); bs.sort((a, b) => a - b);
-    const p75 = Math.floor(rs.length * 0.75);
-    const paperR = rs[p75] ?? 235, paperG = gs[p75] ?? 235, paperB = bs[p75] ?? 235;
-
-    const cardSpan = Math.max(
-      60,
-      Math.min(
-        (Math.hypot(q[1].x - q[0].x, q[1].y - q[0].y) + Math.hypot(q[2].x - q[3].x, q[2].y - q[3].y)) / 2,
-        (Math.hypot(q[3].x - q[0].x, q[3].y - q[0].y) + Math.hypot(q[2].x - q[1].x, q[2].y - q[1].y)) / 2
-      )
-    );
-    const maxShiftOut = Math.max(10, Math.round(cardSpan * 0.11));
-    const maxShiftIn = Math.max(10, Math.round(cardSpan * 0.11));
-
-    const fittedLines = [];
+    const snappedLines = [];
+    const maxShiftOut = Math.max(6, Math.round(Math.min(aw, ah) * 0.035));
+    const maxShiftIn = Math.max(6, Math.round(Math.min(aw, ah) * 0.028));
 
     for (let e = 0; e < 4; e++) {
       const p1 = q[e], p2 = q[(e + 1) % 4];
       const ex = p2.x - p1.x, ey = p2.y - p1.y;
       const len = Math.hypot(ex, ey);
-      if (len < 24) {
-        fittedLines.push([p1, p2]);
-        continue;
-      }
+      if (len < 20) { snappedLines.push([p1, p2]); continue; }
 
-      const midX = (p1.x + p2.x) / 2;
-      const midY = (p1.y + p2.y) / 2;
-      const tx0 = ex / len, ty0 = ey / len;
-      let nx0 = -ty0, ny0 = tx0;
-      if (nx0 * (cx - midX) + ny0 * (cy - midY) < 0) {
-        nx0 = -nx0; ny0 = -ny0;
-      }
+      let nx = -ey / len, ny = ex / len;
+      if (nx * (cx - (p1.x + p2.x) / 2) + ny * (cy - (p1.y + p2.y) / 2) < 0) { nx = -nx; ny = -ny; }
 
-      const scoreCandidate = (angDeg, offsetD, numSamples) => {
-        const rad = (angDeg * Math.PI) / 180;
-        const ca = Math.cos(rad), sa = Math.sin(rad);
-        const tx = tx0 * ca - ty0 * sa;
-        const ty = tx0 * sa + ty0 * ca;
-        const nx = nx0 * ca - ny0 * sa;
-        const ny = nx0 * sa + ny0 * ca;
-
-        const scores = [];
-        for (let s = 0; s < numSamples; s++) {
-          const u = ((s / (numSamples - 1)) - 0.5) * len * 0.80;
-          const bx = midX + tx * u + nx * offsetD;
-          const by = midY + ty * u + ny * offsetD;
-          if (bx < 4 || bx >= aw - 4 || by < 4 || by >= ah - 4) continue;
-
-          // Sample at ±2.2px (sharp edge) and ±4.5px (soft focus camera edge)
-          const in1 = sampleRGB(bx + nx * 2.2, by + ny * 2.2);
-          const out1 = sampleRGB(bx - nx * 2.2, by - ny * 2.2);
-          const in2 = sampleRGB(bx + nx * 4.5, by + ny * 4.5);
-          const out2 = sampleRGB(bx - nx * 4.5, by - ny * 4.5);
-
-          const jump1 = (Math.abs(in1[0] - out1[0]) + Math.abs(in1[1] - out1[1]) + Math.abs(in1[2] - out1[2])) / 3;
-          const jump2 = (Math.abs(in2[0] - out2[0]) + Math.abs(in2[1] - out2[1]) + Math.abs(in2[2] - out2[2])) / 3;
-          const colorJump = Math.max(jump1, jump2 * 0.92);
-
-          // Polarity: inside should match card paper better than outside!
-          const inPaperDist = (Math.abs(in2[0] - paperR) + Math.abs(in2[1] - paperG) + Math.abs(in2[2] - paperB)) / 3;
-          const outPaperDist = (Math.abs(out2[0] - paperR) + Math.abs(out2[1] - paperG) + Math.abs(out2[2] - paperB)) / 3;
-
-          let mult = 1.0;
-          if (outPaperDist > inPaperDist + 10) mult = 1.48; // True card-to-background transition!
-          else if (inPaperDist > outPaperDist + 16) mult = 0.42; // Wrong direction (likely inside text/photo)
-
-          scores.push(colorJump * mult);
+      let bestOffset = 0, bestScore = -1;
+      for (let d = -maxShiftOut; d <= maxShiftIn; d++) {
+        const grads = [];
+        for (let s = 0; s < 24; s++) {
+          const t = 0.10 + (s / 23) * 0.80;
+          const sx = p1.x + ex * t + nx * d;
+          const sy = p1.y + ey * t + ny * d;
+          if (sx < 2 || sx >= aw - 2 || sy < 2 || sy >= ah - 2) continue;
+          grads.push(Math.abs(sampleGray(sx + nx * 1.5, sy + ny * 1.5) - sampleGray(sx - nx * 1.5, sy - ny * 1.5)));
         }
-
-        if (scores.length < Math.floor(numSamples * 0.45)) return -1;
-        scores.sort((a, b) => a - b);
-        // 60th percentile ignores fingers overlapping 25% of an edge & locks onto the clean straight border!
-        const robustEdge = scores[Math.floor(scores.length * 0.60)];
-        const distPrior = 1 - 0.24 * (Math.abs(offsetD) / (maxShiftOut + 4));
-        const angPrior = 1 - 0.14 * (Math.abs(angDeg) / 5);
-        return robustEdge * distPrior * angPrior;
-      };
-
-      // Coarse pass: angle sweep (-4.5° to +4.5°) x offset sweep (-maxShiftOut to +maxShiftIn)
-      let bestScore = -1, bestAng = 0, bestOff = 0;
-      const coarseAngles = [-4.5, -3.0, -1.5, 0, 1.5, 3.0, 4.5];
-      for (const ang of coarseAngles) {
-        for (let d = -maxShiftOut; d <= maxShiftIn; d += 2) {
-          const sc = scoreCandidate(ang, d, 22);
-          if (sc > bestScore) { bestScore = sc; bestAng = ang; bestOff = d; }
-        }
+        if (grads.length < 10) continue;
+        grads.sort((a, b) => a - b);
+        const med = grads[Math.floor(grads.length * 0.55)];
+        const score = med * (0.8 + 0.2 * (1 - Math.abs(d) / (maxShiftOut + maxShiftIn + 10)));
+        if (score > bestScore) { bestScore = score; bestOffset = d; }
       }
 
-      // Fine sub-pixel pass around best winner
-      const baseAng = bestAng, baseOff = bestOff;
-      for (let ang = baseAng - 1.2; ang <= baseAng + 1.21; ang += 0.6) {
-        for (let d = baseOff - 2.5; d <= baseOff + 2.51; d += 0.5) {
-          const sc = scoreCandidate(ang, d, 30);
-          if (sc > bestScore) { bestScore = sc; bestAng = ang; bestOff = d; }
-        }
-      }
-
-      // Accept refined line if genuine contrast exists; add +1.1px inward trim to remove outer halo sliver
-      if (bestScore >= 14) {
-        const rad = (bestAng * Math.PI) / 180;
-        const ca = Math.cos(rad), sa = Math.sin(rad);
-        const tx = tx0 * ca - ty0 * sa;
-        const ty = tx0 * sa + ty0 * ca;
-        const nx = nx0 * ca - ny0 * sa;
-        const ny = nx0 * sa + ny0 * ca;
-        const shift = bestOff + 1.1;
-        const cxLine = midX + nx * shift;
-        const cyLine = midY + ny * shift;
-        fittedLines.push([
-          { x: cxLine - tx * len * 0.5, y: cyLine - ty * len * 0.5 },
-          { x: cxLine + tx * len * 0.5, y: cyLine + ty * len * 0.5 }
-        ]);
-      } else {
-        fittedLines.push([p1, p2]);
-      }
+      const shift = bestScore >= 12 ? bestOffset + 0.6 : 0;
+      snappedLines.push([
+        { x: p1.x + nx * shift, y: p1.y + ny * shift },
+        { x: p2.x + nx * shift, y: p2.y + ny * shift }
+      ]);
     }
 
     const refined = [];
     for (let i = 0; i < 4; i++) {
-      const prevL = fittedLines[(i + 3) % 4];
-      const currL = fittedLines[i];
-      const pt = intersectLines(prevL[0], prevL[1], currL[0], currL[1]);
+      const pt = intersectLines(snappedLines[(i + 3) % 4][0], snappedLines[(i + 3) % 4][1], snappedLines[i][0], snappedLines[i][1]);
       if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) return corners;
       refined.push({
         x: Math.max(0, Math.min(W, pt.x / scale)),
@@ -209,17 +100,18 @@
       });
     }
 
-    const ordered = orderQuad(refined);
-    const origA = polyArea(corners);
-    const refA = polyArea(ordered);
-    if (!isConvexQuad(ordered) || refA < origA * 0.55 || refA > origA * 1.32) {
-      return corners;
-    }
-    return ordered;
+    const origA = polyArea(corners), refA = polyArea(refined);
+    if (refA < origA * 0.7 || refA > origA * 1.3) return corners;
+    return orderQuad(refined);
   }
 
-  function parseGeminiQuad(data, W, H) {
-    if (!data || !data.ok || !data.found) return null;
+  function normalizeRotation(val) {
+    const n = ((Math.round(Number(val) / 90) * 90) % 360 + 360) % 360;
+    return [0, 90, 180, 270].includes(n) ? n : 0;
+  }
+
+  function parseSingleCardItem(item, W, H) {
+    if (!item || typeof item !== 'object') return null;
     const toPt = (arr) => {
       if (!Array.isArray(arr) || arr.length < 2) return null;
       const y = Number(arr[0]), x = Number(arr[1]);
@@ -227,11 +119,18 @@
       return { x: Math.max(0, Math.min(W, (x / 1000) * W)), y: Math.max(0, Math.min(H, (y / 1000) * H)) };
     };
 
-    let boxQuad = null;
-    if (Array.isArray(data.box_2d) && data.box_2d.length === 4) {
-      const [ymin, xmin, ymax, xmax] = data.box_2d.map(Number);
-      if ([ymin, xmin, ymax, xmax].every(Number.isFinite) && xmax > xmin + 40 && ymax > ymin + 40) {
-        boxQuad = [
+    let quad = null;
+    const pts = [toPt(item.tl), toPt(item.tr), toPt(item.br), toPt(item.bl)];
+    if (pts.every(Boolean)) {
+      const ordered = orderQuad(pts);
+      const area = polyArea(ordered);
+      if (area >= W * H * 0.04 && area <= W * H * 0.998) quad = ordered;
+    }
+
+    if (!quad && Array.isArray(item.box_2d) && item.box_2d.length === 4) {
+      const [ymin, xmin, ymax, xmax] = item.box_2d.map(Number);
+      if ([ymin, xmin, ymax, xmax].every(Number.isFinite) && xmax > xmin + 30 && ymax > ymin + 30) {
+        quad = [
           { x: (xmin / 1000) * W, y: (ymin / 1000) * H },
           { x: (xmax / 1000) * W, y: (ymin / 1000) * H },
           { x: (xmax / 1000) * W, y: (ymax / 1000) * H },
@@ -239,61 +138,128 @@
         ];
       }
     }
+    if (!quad) return null;
 
-    const pts = [toPt(data.tl), toPt(data.tr), toPt(data.br), toPt(data.bl)];
-    if (pts.every(Boolean)) {
-      const ordered = orderQuad(pts);
-      const area = polyArea(ordered);
-      const boxArea = boxQuad ? polyArea(boxQuad) : area;
-      if (isConvexQuad(ordered) && area >= W * H * 0.05 && area <= W * H * 0.995 && area >= boxArea * 0.45) {
-        return ordered;
-      }
-    }
-
-    return boxQuad;
+    const rawSide = String(item.side || '').toLowerCase();
+    const side = rawSide === 'front' ? 'front' : (rawSide === 'back' ? 'back' : 'unknown');
+    return {
+      corners: quad,
+      side,
+      rotation: normalizeRotation(item.rotation)
+    };
   }
 
-  // PRO Gemini 3.8 Flash + Angle-Sweep Color-Polarity Tight Lock
-  async function aiCropDetect(img, mode = 'card') {
+  // Exact mathematical clockwise rotation of both Image & its 4 Corners
+  function rotateImgAndCorners(img, corners, degCW) {
+    const deg = normalizeRotation(degCW);
+    if (!deg) return Promise.resolve({ img, corners });
+
+    const W = img.width, H = img.height;
+    const off = document.createElement('canvas');
+    off.width = deg === 90 || deg === 270 ? H : W;
+    off.height = deg === 90 || deg === 270 ? W : H;
+    const ctx = off.getContext('2d');
+    ctx.translate(off.width / 2, off.height / 2);
+    ctx.rotate((deg * Math.PI) / 180);
+    ctx.drawImage(img, -W / 2, -H / 2);
+
+    const rotCorners = orderQuad(
+      corners.map((p) => {
+        if (deg === 90) return { x: H - p.y, y: p.x };
+        if (deg === 180) return { x: W - p.x, y: H - p.y };
+        return { x: p.y, y: W - p.x }; // 270 CW
+      })
+    );
+
+    return new Promise((resolve) => {
+      const out = new Image();
+      out.onload = () => {
+        off.width = 0; off.height = 0;
+        resolve({ img: out, corners: rotCorners });
+      };
+      out.onerror = () => {
+        off.width = 0; off.height = 0;
+        resolve({ img, corners });
+      };
+      out.src = off.toDataURL('image/jpeg', 0.94);
+    });
+  }
+
+  // Pure Gemini AI Multi-Card Detector (returns 1 or 2 cards with exact side + rotation + tight corners)
+  async function aiCropDetectMulti(img, mode = 'card', allowMulti = true) {
     try {
-      const base64 = imgToHdBase64(img, 1024);
+      const base64 = imgToTinyBase64(img, 448);
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 12000);
+      const timer = setTimeout(() => controller.abort(), 10000);
 
       const res = await fetch('/api/auto-crop', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
-        body: JSON.stringify({ mode, image: { mimeType: 'image/jpeg', data: base64 } })
+        body: JSON.stringify({
+          mode,
+          allowMulti,
+          image: { mimeType: 'image/jpeg', data: base64 }
+        })
       });
       clearTimeout(timer);
 
       if (res.status === 404) {
-        return { corners: getDefaultCorners(img, 0.01), source: 'full', errorMsg: 'Update root worker.js for AI Auto-Crop' };
+        return {
+          cards: [{ corners: getDefaultCorners(img, 0.01), side: 'unknown', rotation: 0, source: 'full' }],
+          errorMsg: 'Update root worker.js for AI Auto-Crop'
+        };
       }
 
       const data = await res.json().catch(() => null);
-      const rawQuad = parseGeminiQuad(data, img.width, img.height);
-      if (rawQuad) {
-        const razorQuad = lockQuadRazorTight(img, rawQuad);
-        return { corners: razorQuad, source: 'gemini', model: data.model };
+      if (data && data.ok && data.found) {
+        const rawList = Array.isArray(data.cards) && data.cards.length ? data.cards : [data];
+        const parsed = [];
+        for (const item of rawList.slice(0, allowMulti ? 2 : 1)) {
+          const c = parseSingleCardItem(item, img.width, img.height);
+          if (c) {
+            c.corners = snapQuadToSharpEdges(img, c.corners);
+            c.source = 'gemini';
+            parsed.push(c);
+          }
+        }
+        if (parsed.length) return { cards: parsed };
       }
     } catch (err) {
-      console.warn('Gemini AI auto-crop error:', err?.message || err);
+      console.warn('Gemini AI auto-crop fallback:', err?.message || err);
     }
 
-    return { corners: getDefaultCorners(img, 0.01), source: 'full' };
+    return {
+      cards: [{ corners: getDefaultCorners(img, 0.01), side: 'unknown', rotation: 0, source: 'full' }]
+    };
   }
 
+  async function aiCropDetect(img, mode = 'card') {
+    const res = await aiCropDetectMulti(img, mode, false);
+    return { ...res.cards[0], errorMsg: res.errorMsg };
+  }
+
+  // Crop Modal "Auto" button -> Gemini AI tight crop + auto-upright rotation!
   window.runAutoDetect = async function () {
     if (!state.cropImg) return;
     try {
-      setProgress(true, '✨ Gemini 3.8 AI locking tight corners...', 55);
+      setProgress(true, '✨ Gemini AI locking corners & rotation...', 55);
       const mode = state.cropTarget?.mode === 'multi' ? 'document' : 'card';
       const det = await aiCropDetect(state.cropImg, mode);
-      state.corners = det.corners;
+      if (det.rotation && det.source === 'gemini') {
+        const rotated = await rotateImgAndCorners(state.cropImg, det.corners, det.rotation);
+        state.cropImg = rotated.img;
+        if (state.cropTarget?.mode === 'aadhaar') state[state.cropTarget.side].rawImg = rotated.img;
+        state.corners = rotated.corners;
+      } else {
+        state.corners = det.corners;
+      }
       zoomToCropBox();
-      showToast(det.source === 'gemini' ? '✨ Gemini 3.8 Razor-Tight Crop locked!' : (det.errorMsg || 'Full frame set'));
+      showToast(
+        det.source === 'gemini'
+          ? (det.rotation ? `✨ AI auto-rotated ${det.rotation}° & locked!` : '✨ Gemini AI corners locked!')
+          : (det.errorMsg || 'Full frame set')
+      );
     } catch (err) {
       console.error(err);
     } finally {
@@ -301,5 +267,7 @@
     }
   };
 
+  window.aiCropDetectMulti = aiCropDetectMulti;
   window.aiCropDetect = aiCropDetect;
+  window.rotateImgAndCorners = rotateImgAndCorners;
 })();
