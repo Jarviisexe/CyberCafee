@@ -349,46 +349,45 @@ async function callGeminiAgent(apiKey, contents, appContext) {
   return { ok: false, error: lastError };
 }
 
+// High-Accuracy Spatial Vision Auto-Crop using Gemini 3.8 Flash (Free Tier) + strict JSON mode
 async function callGeminiAutoCrop(apiKey, image, mode = "card", allowMulti = true) {
-  const models = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
+  const models = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"];
   let lastError = "Auto-crop failed";
 
   const multiRule =
     mode === "card" && allowMulti
-      ? `- IMPORTANT: If the photo shows TWO separate cards (for example BOTH Aadhaar Front and Back placed side-by-side or top-and-bottom in one photo), return BOTH cards as 2 separate objects inside "cards" (max 2). If only 1 card is present, return 1 object inside "cards".`
-      : `- Return the single main card/document as 1 object inside "cards".`;
+      ? `If the photo contains TWO separate ID cards (e.g. both Front and Back side-by-side or stacked), return BOTH as 2 items inside "cards". Otherwise return 1 item.`
+      : `Return the single main card/document as 1 item inside "cards".`;
 
-  const prompt = `You are an ultra-precise Indian ID card & document scanner AI (Aadhaar, PAN, Voter ID, Driving License, Marksheet).
-Analyze this image and return ONLY valid JSON:
+  const prompt = `Detect the exact physical printed ID card(s) or paper document in this photo tightly.
+Exclude all background (bedsheets, tables, hands, fingers, dark margins, and transparent plastic lamination overhangs).
+
+Return ONLY a JSON object with this exact format:
 {
   "found": true,
   "cards": [
     {
-      "side": "front" | "back" | "unknown",
-      "rotation": 0 | 90 | 180 | 270,
-      "box_2d": [ymin, xmin, ymax, xmax],
-      "tl": [y, x],
-      "tr": [y, x],
-      "br": [y, x],
-      "bl": [y, x]
+      "side": "front",
+      "top_edge": "top",
+      "box_2d": [120, 100, 880, 900],
+      "tl": [120, 100],
+      "tr": [120, 900],
+      "br": [880, 900],
+      "bl": [880, 100]
     }
   ]
 }
 
-STRICT RULES:
-${multiRule}
-- "side":
-  * "front" if the card shows a person's photo, Name, DOB, Gender, "Government of India / भारत सरकार", or PAN/Voter front.
-  * "back" if the card shows "Address / पता", Care-of (S/O, D/O, W/O, C/O), big QR code, or UIDAI helpline 1947 / www.uidai.gov.in footer.
-  * "unknown" only if impossible to tell.
-- "rotation": EXACT clockwise degrees (0, 90, 180, or 270) required to make the card text RIGHT-SIDE UP and readable horizontally left-to-right:
-  * 0 = already upright horizontal.
-  * 90 = top of card currently faces LEFT (standing vertically) -> rotate 90° clockwise to make upright.
-  * 180 = upside-down (top of card faces BOTTOM) -> rotate 180° to fix.
-  * 270 = top of card currently faces RIGHT (standing vertically) -> rotate 270° clockwise (90° CCW) to fix.
-  * Note: Aadhaar/PAN/DL cards are landscape! If an ID card is standing vertically tall in the photo, rotation MUST be 90 or 270.
-- Coordinates: normalized 0..1000 integers where every corner is [y, x] (y=0 top, y=1000 bottom, x=0 left, x=1000 right).
-- Lock TIGHTLY onto the exact physical outer edges of each card — ignore hands, fingers, table, bedsheet, shadows, and dark borders; do NOT cut off text or photo inside the card.`;
+Rules:
+1. ${multiRule}
+2. "box_2d": [ymin, xmin, ymax, xmax] normalized 0 to 1000 integers tightly enclosing ONLY the printed card/paper itself.
+3. "tl", "tr", "br", "bl": exact 4 outer corners [y, x] (normalized 0 to 1000 integers) of the printed card itself, matching "box_2d" closely (follow perspective angle if tilted).
+4. "side": "front" (shows face photo, Name, DOB, Government of India header), "back" (shows Address / पता, Care-of, large QR code, helpline 1947 / uidai.gov.in), or "unknown".
+5. "top_edge": which edge of the image is the TOP header of the card (e.g. "Government of India / भारत सरकार / Unique Identification Authority of India" or the top of the person's head) facing?
+   - "top" = card is already upright horizontal
+   - "left" = card is standing vertically with its top header facing the LEFT edge of the photo
+   - "bottom" = card is upside-down with its top header at the BOTTOM
+   - "right" = card is standing vertically with its top header facing the RIGHT edge of the photo`;
 
   for (const model of models) {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
@@ -402,7 +401,10 @@ ${multiRule}
             { inlineData: { mimeType: image.mimeType || "image/jpeg", data: image.data } },
             { text: prompt }
           ]
-        }]
+        }],
+        generationConfig: {
+          responseMimeType: "application/json"
+        }
       })
     });
 
@@ -412,14 +414,16 @@ ${multiRule}
       const cleaned = raw.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
       const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
       try {
-        return { ok: true, ...JSON.parse(jsonMatch ? jsonMatch[0] : cleaned), model };
+        const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : cleaned);
+        return { ok: true, ...parsed, model };
       } catch {
-        lastError = "Invalid JSON from Gemini";
+        lastError = `Invalid JSON (${model})`;
       }
     } else {
-      lastError = data?.error?.message || `HTTP ${res.status}`;
+      lastError = `${model}: ${data?.error?.message || `HTTP ${res.status}`}`;
     }
-    if (res.status !== 404 && res.status !== 503) break;
+
+    if (![404, 429, 500, 503].includes(res.status)) break;
   }
   return { ok: false, error: lastError };
 }
@@ -837,7 +841,7 @@ export default {
               body.mode || "card",
               body.allowMulti !== false
             );
-            if (cropRes.ok) await logUsage(env.DB, auth.user, "autocrop", "detect", 0, body.mode || "card");
+            if (cropRes.ok) await logUsage(env.DB, auth.user, "autocrop", "detect", 0, cropRes.model || "");
             return Response.json(cropRes, { status: cropRes.ok ? 200 : 502 });
           }
 
