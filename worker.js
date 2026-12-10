@@ -338,7 +338,7 @@ async function callGeminiAgent(apiKey, contents, appContext) {
       let text = "";
       for (const part of candidateContent.parts) {
         if (part.functionCall) functionCalls.push(part.functionCall);
-        else if (part.text) text += part.text;
+        else if (part.text && !part.thought) text += part.text;
       }
       return { ok: true, text: text.trim(), functionCalls, modelContent: candidateContent, model };
     }
@@ -349,38 +349,60 @@ async function callGeminiAgent(apiKey, contents, appContext) {
   return { ok: false, error: lastError };
 }
 
+// PRO SPATIAL AUTO-CROP: Uses Gemini 3.8 Flash (highest spatial precision) + strict corner extrapolation
 async function callGeminiAutoCrop(apiKey, image, mode = "card") {
-  const models = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
+  const models = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"];
   let lastError = "Auto-crop failed";
+
   const targetDesc =
     mode === "document"
-      ? "main paper document, marksheet, form, certificate, or ID card"
-      : "main physical ID card (Aadhaar card, PAN card, Voter ID, Driving License) or document";
+      ? "main rectangular paper document, certificate, marksheet, form, or ID card"
+      : "main physical Indian ID card (Aadhaar card, PAN card, Voter ID, Driving License, PVC card) or rectangular card";
 
-  const prompt = `Detect the EXACT 4 outer corners of the ${targetDesc} in this photo.
-Ignore hands, fingers, table, bedsheet, shadows, and dark outer borders. Lock TIGHTLY onto the true outer card/paper edges without cutting text inside.
-Return ONLY valid JSON with normalized 0..1000 integer coordinates where each corner is [y, x] (y=0 top, y=1000 bottom, x=0 left, x=1000 right):
+  const prompt = `You are a high-precision document scanner (CamScanner Pro / Adobe Scan).
+Locate the EXACT 4 physical outer corners of the ${targetDesc} in this image.
+
+CRITICAL ACCURACY RULES:
+1. EXCLUDE EVERYTHING outside the card itself: ignore hands, thumbs, fingers, person/clothes, bedsheet, table, desk, floor, dark shadows, and camera margins.
+2. If fingers or a hand grip the edge or slightly overlap a corner of the card, extrapolate the straight top, bottom, left, and right borders of the card to find the exact geometric corner of the rectangular card.
+3. Lock RAZOR-TIGHT onto the true outer rectangular boundary of the card/paper — leave ZERO background sliver around the card, and do NOT cut off the Aadhaar/PAN header, photo, QR code, or bottom numbers.
+4. For tilted or perspective-angled photos, follow the exact 4 perspective corners (tl, tr, br, bl) — do NOT return an oversized upright box when the card is rotated.
+5. Coordinates MUST be integers in normalized 0..1000 space where [y, x] has y=0 at top, y=1000 at bottom, x=0 at left, x=1000 at right.
+
+Return ONLY valid JSON:
 {"found":true,"box_2d":[ymin,xmin,ymax,xmax],"tl":[y,x],"tr":[y,x],"br":[y,x],"bl":[y,x]}`;
 
   for (const model of models) {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+    const payload = {
+      contents: [{
+        role: "user",
+        parts: [
+          { inlineData: { mimeType: image.mimeType || "image/jpeg", data: image.data } },
+          { text: prompt }
+        ]
+      }],
+      generationConfig: {
+        responseMimeType: "application/json"
+      }
+    };
+    if (model === "gemini-3.8-flash") {
+      payload.generationConfig.thinkingConfig = { thinkingLevel: "LOW" };
+    }
+
     const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-      body: JSON.stringify({
-        contents: [{
-          role: "user",
-          parts: [
-            { inlineData: { mimeType: image.mimeType || "image/jpeg", data: image.data } },
-            { text: prompt }
-          ]
-        }]
-      })
+      body: JSON.stringify(payload)
     });
 
     const data = await res.json().catch(() => ({}));
     if (res.ok && data?.candidates?.[0]?.content?.parts) {
-      const raw = data.candidates[0].content.parts.map((p) => p.text || "").join("").trim();
+      const raw = data.candidates[0].content.parts
+        .filter((p) => p.text && !p.thought)
+        .map((p) => p.text)
+        .join("")
+        .trim();
       const cleaned = raw.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
       const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
       try {
@@ -391,7 +413,7 @@ Return ONLY valid JSON with normalized 0..1000 integer coordinates where each co
     } else {
       lastError = data?.error?.message || `HTTP ${res.status}`;
     }
-    if (res.status !== 404 && res.status !== 503) break;
+    if (res.status !== 404 && res.status !== 503 && res.status !== 429) break;
   }
   return { ok: false, error: lastError };
 }
@@ -433,7 +455,7 @@ Return ONLY valid JSON with these keys (use "" if not found):
 
     const data = await res.json().catch(() => ({}));
     if (res.ok && data?.candidates?.[0]?.content?.parts) {
-      const raw = data.candidates[0].content.parts.map((p) => p.text || "").join("").trim();
+      const raw = data.candidates[0].content.parts.filter((p) => p.text && !p.thought).map((p) => p.text).join("").trim();
       const cleaned = raw.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
       try {
         return { ok: true, fields: JSON.parse(cleaned), raw };
@@ -472,7 +494,7 @@ async function callGeminiImage(apiKey, prompt, image) {
       let outImage = null, outText = "";
       for (const p of data.candidates[0].content.parts) {
         if (p.inlineData?.data) outImage = { mimeType: p.inlineData.mimeType || "image/png", data: p.inlineData.data };
-        else if (p.text) outText += p.text;
+        else if (p.text && !p.thought) outText += p.text;
       }
       if (outImage) return { ok: true, image: outImage, text: outText.trim(), model };
     }
@@ -804,7 +826,7 @@ export default {
           if (path === "/api/auto-crop") {
             if (!body.image?.data) return Response.json({ ok: false, error: "Image required." }, { status: 400 });
             const cropRes = await callGeminiAutoCrop(env.GEMINI_API_KEY, body.image, body.mode || "card");
-            if (cropRes.ok) await logUsage(env.DB, auth.user, "autocrop", "detect", 0, body.mode || "card");
+            if (cropRes.ok) await logUsage(env.DB, auth.user, "autocrop", "detect", 0, cropRes.model || body.mode || "card");
             return Response.json(cropRes, { status: cropRes.ok ? 200 : 502 });
           }
 
