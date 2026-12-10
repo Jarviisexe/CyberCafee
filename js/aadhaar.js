@@ -3,8 +3,8 @@ const CARD_WIDTH_MM = { small: 86, medium: 110, large: 135 };
 const aadhaarZone = document.getElementById('aadhaarDropZone');
 const aadhaarInput = document.getElementById('aadhaarFileInput');
 
-// 1. Clean auto-ticked "✨ AI Auto-Crop" checkbox
-// 2. Default filter = "Original" (CamScanner/B&W/Bright stay manual!)
+// 1. Single clean auto-ticked "⚡ DocAligner AI" checkbox
+// 2. Default filter = "Original" (CamScanner / B&W / Bright stay 100% manual!)
 (function initAadhaarDefaults() {
   const cb = document.getElementById('autoSetCheck');
   if (cb) {
@@ -13,7 +13,7 @@ const aadhaarInput = document.getElementById('aadhaarFileInput');
     if (lbl) {
       lbl.innerHTML = '';
       lbl.appendChild(cb);
-      lbl.appendChild(document.createTextNode(' ✨ AI Auto-Crop'));
+      lbl.appendChild(document.createTextNode(' ⚡ AI Auto-Crop'));
     }
   }
 
@@ -30,7 +30,7 @@ function isValidImageFile(f) {
   return /\.(jpe?g|png|webp|bmp|gif|heic)$/i.test(f.name || '');
 }
 
-// Fast single-pass image loader (createImageBitmap + FileReader fallback for Android/WhatsApp)
+// Fast single-pass image loader (Android & WhatsApp Ctrl+V safe)
 async function readImageFileFast(file, maxDim = 1500) {
   if (typeof createImageBitmap === 'function') {
     try {
@@ -99,13 +99,7 @@ function setNextTarget(side) {
     side === 'front' ? 'Next Target: FRONT' : 'Next Target: BACK';
 }
 
-function pickSmartNextTarget() {
-  if (!state.front.cleanCanvas) setNextTarget('front');
-  else if (!state.back.cleanCanvas) setNextTarget('back');
-  else setNextTarget(state.nextTarget === 'front' ? 'back' : 'front');
-}
-
-function showImmediateSlotPreview(side, img, statusText = 'AI Cropping...') {
+function showImmediateSlotPreview(side, img, statusText = 'Cropping...') {
   const box = document.getElementById(side + 'PreviewBox');
   const st = document.getElementById(side + 'Status');
   if (box && img?.src) box.innerHTML = `<img src="${img.src}" alt="${side}" />`;
@@ -135,18 +129,8 @@ async function enqueueAadhaarFiles(files, inputEl = null) {
     if (inputEl) inputEl.value = '';
   }
 
-  if (_aadhaarBusy) {
-    showToast('📥 2nd photo queued — processing next...');
-    return;
-  }
+  if (_aadhaarBusy) return;
   drainAadhaarQueue();
-}
-
-async function applyDetectedCardToSlot(side, rawImg, cardObj) {
-  state[side].rawImg = rawImg;
-  state[side].corners = cardObj.corners;
-  state[side].warpedCanvas = await warpPerspectiveAsync(rawImg, cardObj.corners);
-  await processAadhaarSide(side);
 }
 
 async function drainAadhaarQueue() {
@@ -156,71 +140,34 @@ async function drainAadhaarQueue() {
   try {
     while (_aadhaarQueue.length > 0) {
       const img = _aadhaarQueue.shift();
+      const target = state.nextTarget || 'front';
+      setNextTarget(target === 'front' ? 'back' : 'front');
+      state[target].rawImg = img;
+
       const aiAutoCrop = document.getElementById('autoSetCheck')?.checked !== false;
+      showImmediateSlotPreview(target, img, aiAutoCrop ? '⚡ AI Cropping...' : 'Adjust Crop');
 
       if (!aiAutoCrop) {
-        const target = state.nextTarget || 'front';
-        state[target].rawImg = img;
-        showImmediateSlotPreview(target, img, 'Adjust Crop');
         setProgress(false);
         openCropModal({ mode: 'aadhaar', side: target }, img, false, getDefaultCorners(img, 0.01));
-        setNextTarget(target === 'front' ? 'back' : 'front');
         continue;
       }
 
-      const previewSlot = state.nextTarget || 'front';
-      if (!state[previewSlot].cleanCanvas) {
-        showImmediateSlotPreview(previewSlot, img, '✨ AI Cropping...');
-      }
+      const t0 = performance.now();
+      const det = typeof window.docAlignerDetect === 'function'
+        ? await window.docAlignerDetect(img, true)
+        : { corners: getDefaultCorners(img, 0.01), source: 'full' };
 
-      setProgress(true, '✨ Gemini 3.8 AI detecting tight card borders...', 35);
-      const res = typeof window.aiCropDetectMulti === 'function'
-        ? await window.aiCropDetectMulti(img, 'card', true)
-        : { cards: [{ corners: getDefaultCorners(img, 0.01), side: 'unknown', source: 'full' }] };
-
-      const cards = res.cards || [];
-
-      // 1 photo containing BOTH Front & Back -> Auto-Split cleanly!
-      if (cards.length >= 2) {
-        let frontCard = cards.find((c) => c.side === 'front');
-        let backCard = cards.find((c) => c.side === 'back');
-        if (!frontCard && !backCard) {
-          frontCard = cards[0]; backCard = cards[1];
-        } else if (!frontCard) {
-          frontCard = cards.find((c) => c !== backCard);
-        } else if (!backCard) {
-          backCard = cards.find((c) => c !== frontCard);
-        }
-
-        setProgress(true, '✨ Setting FRONT & BACK on A4...', 85);
-        await applyDetectedCardToSlot('front', img, frontCard);
-        await applyDetectedCardToSlot('back', img, backCard);
-        renderA4();
-        setNextTarget('front');
-        showToast('✨ Both FRONT & BACK auto-split on A4!');
-        continue;
-      }
-
-      // Single card -> Smart Auto Front/Back Slot (NO Auto-Rotate!)
-      const card = cards[0];
-      let target = state.nextTarget || 'front';
-      if (card.side === 'front' || card.side === 'back') {
-        target = card.side;
-      }
-
-      if (target !== previewSlot && !state[previewSlot].cleanCanvas) {
-        updateAadhaarSlotUI(previewSlot);
-      }
-
-      setProgress(true, `✨ Setting ${target.toUpperCase()} on A4...`, 85);
-      await applyDetectedCardToSlot(target, img, card);
+      state[target].corners = det.corners;
+      state[target].warpedCanvas = await warpPerspectiveAsync(img, det.corners);
+      await processAadhaarSide(target);
       renderA4();
-      pickSmartNextTarget();
 
-      if (card.source === 'gemini') {
-        showToast(`✨ ${target.toUpperCase()} AI tight-cropped!`);
-      } else if (res.errorMsg) {
-        showToast(res.errorMsg);
+      const ms = Math.round(performance.now() - t0);
+      if (det.source === 'docaligner') {
+        showToast(`⚡ ${target.toUpperCase()} DocAligner cropped (${ms}ms)!`);
+      } else if (det.errorMsg) {
+        showToast(det.errorMsg);
       } else {
         showToast(`${target.toUpperCase()} added to A4`);
       }
