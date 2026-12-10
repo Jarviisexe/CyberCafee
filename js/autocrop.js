@@ -7,35 +7,57 @@
   }
 
   function uiProgress(open, text = '', pct = 0) {
-    if (typeof window.setProgress === 'function') window.setProgress(open, text, pct);
+    if (typeof window.setProgress === 'function') {
+      window.setProgress(open, text, pct);
+    } else {
+      const m = document.getElementById('progressModal');
+      if (m) m.classList.toggle('open', open);
+      if (open) {
+        const t = document.getElementById('progressText');
+        const b = document.getElementById('progressBar');
+        if (t) t.innerText = text;
+        if (b) b.style.width = pct + '%';
+      }
+    }
   }
 
   function uiToast(msg) {
     if (typeof window.showToast === 'function') window.showToast(msg);
   }
 
-  function resizeFileToImg(file, maxDim = 1550) {
+  function isImageFile(f) {
+    if (!f) return false;
+    if (!f.type) return true; // Android gallery/content URIs often have empty MIME type
+    if (f.type.startsWith('image/')) return true;
+    return /\.(jpe?g|png|webp|bmp|gif|heic)$/i.test(f.name || '');
+  }
+
+  // Battle-tested FileReader loader (works on all Android/iOS/Desktop browsers)
+  function readFileToResizedImg(file, maxDim = 1550) {
     return new Promise((resolve, reject) => {
-      const url = URL.createObjectURL(file);
-      const img = new Image();
-      img.onload = () => {
-        URL.revokeObjectURL(url);
-        if (img.width > maxDim || img.height > maxDim) {
-          const sc = maxDim / Math.max(img.width, img.height);
-          const c = document.createElement('canvas');
-          c.width = Math.round(img.width * sc);
-          c.height = Math.round(img.height * sc);
-          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-          const out = new Image();
-          out.onload = () => resolve(out);
-          out.onerror = reject;
-          out.src = c.toDataURL('image/jpeg', 0.94);
-        } else {
-          resolve(img);
-        }
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onload = () => {
+          if (img.width > maxDim || img.height > maxDim) {
+            const sc = maxDim / Math.max(img.width, img.height);
+            const c = document.createElement('canvas');
+            c.width = Math.round(img.width * sc);
+            c.height = Math.round(img.height * sc);
+            c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+            const out = new Image();
+            out.onload = () => resolve(out);
+            out.onerror = () => resolve(img);
+            out.src = c.toDataURL('image/jpeg', 0.94);
+          } else {
+            resolve(img);
+          }
+        };
+        img.onerror = () => reject(new Error('Image decode failed'));
+        img.src = ev.target.result;
       };
-      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Image load failed')); };
-      img.src = url;
+      reader.onerror = () => reject(new Error('File read failed'));
+      reader.readAsDataURL(file);
     });
   }
 
@@ -45,8 +67,7 @@
     c.width = Math.max(64, Math.round(img.width * sc));
     c.height = Math.max(64, Math.round(img.height * sc));
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-    const dataUrl = c.toDataURL('image/jpeg', 0.82);
-    return dataUrl.split(',')[1];
+    return c.toDataURL('image/jpeg', 0.82).split(',')[1];
   }
 
   function orderCorners(pts) {
@@ -77,7 +98,6 @@
     return { x: (b2 * c1 - b1 * c2) / det, y: (a1 * c2 - a2 * c1) / det };
   }
 
-  // Layer 2: Sub-pixel Median-Gradient Edge Snapper (pulls AI corners razor-tight onto physical card border)
   function snapQuadToSharpEdges(img, corners) {
     const W = img.width, H = img.height;
     const scale = Math.min(1, 640 / Math.max(W, H));
@@ -121,14 +141,12 @@
         continue;
       }
 
-      // Inward unit normal pointing toward quad center
       let nx = -ey / len;
       let ny = ex / len;
       const midX = (p1.x + p2.x) / 2;
       const midY = (p1.y + p2.y) / 2;
       if (nx * (cx - midX) + ny * (cy - midY) < 0) {
-        nx = -nx;
-        ny = -ny;
+        nx = -nx; ny = -ny;
       }
 
       let bestOffset = 0;
@@ -148,7 +166,6 @@
         }
         if (grads.length < 10) continue;
         grads.sort((a, b) => a - b);
-        // Median directional gradient ignores text inside card & locks onto full straight edge!
         const med = grads[Math.floor(grads.length * 0.55)];
         const distPenalty = 1 - Math.abs(d) / (maxShiftOut + maxShiftIn + 12);
         const score = med * (0.78 + 0.22 * distPenalty);
@@ -159,7 +176,6 @@
         }
       }
 
-      // Only shift if edge contrast is genuine (>= 13); add tiny +0.6px inward trim to remove background sliver
       const finalShift = bestScore >= 13 ? bestOffset + 0.6 : 0;
       snappedLines.push([
         { x: p1.x + nx * finalShift, y: p1.y + ny * finalShift },
@@ -205,9 +221,7 @@
     if (pts.every(Boolean)) {
       const ordered = orderCorners(pts);
       const area = polyArea(ordered);
-      if (area >= W * H * 0.08 && area <= W * H * 0.995) {
-        quad = ordered;
-      }
+      if (area >= W * H * 0.08 && area <= W * H * 0.995) quad = ordered;
     }
 
     if (!quad && Array.isArray(data.box_2d) && data.box_2d.length === 4) {
@@ -221,16 +235,14 @@
         ];
       }
     }
-
     return quad;
   }
 
-  // Main Public Function: Gemini Vision + Sub-pixel Edge Snap + Local Fallback
   async function aiDetectCardCorners(img, mode = 'card') {
     try {
       const base64 = imgToTinyBase64(img, 768);
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 9000);
+      const timer = setTimeout(() => controller.abort(), 8500);
 
       const res = await fetch('/api/auto-crop', {
         method: 'POST',
@@ -250,10 +262,9 @@
         return { corners: tightQuad, source: 'gemini' };
       }
     } catch (err) {
-      console.warn('Gemini auto-crop fallback to local:', err?.message || err);
+      console.warn('Gemini auto-crop fallback:', err?.message || err);
     }
 
-    // Automatic local fallback
     if (typeof window.detectCardCorners === 'function') {
       const local = window.detectCardCorners(img);
       if (local?.corners) return { corners: local.corners, source: 'local' };
@@ -270,24 +281,63 @@
     };
   }
 
-  // ---------------- AADHAAR (A4) AI UPLOAD & RE-CROP ----------------
-  async function handleAadhaarAiFiles(files) {
+  function refreshAadhaarSide(st, side) {
+    if (typeof window.processAadhaarSide === 'function') {
+      window.processAadhaarSide(side);
+      return;
+    }
+    const warped = st[side]?.warpedCanvas;
+    if (!warped) return;
+    const contrast = (Number(document.getElementById('contrastSlider')?.value) || 115) / 100;
+    if (typeof window.applyScanFilter === 'function') {
+      st[side].cleanCanvas = window.applyScanFilter(warped, st.filter || 'magic', contrast);
+    } else {
+      st[side].cleanCanvas = warped;
+    }
+    if (typeof window.updateAadhaarSlotUI === 'function') {
+      window.updateAadhaarSlotUI(side);
+    } else {
+      const box = document.getElementById(side + 'PreviewBox');
+      const status = document.getElementById(side + 'Status');
+      if (box && st[side].cleanCanvas) {
+        box.innerHTML = `<img src="${st[side].cleanCanvas.toDataURL('image/jpeg', 0.8)}" alt="${side}" />`;
+      }
+      if (status) {
+        status.innerText = 'Ready';
+        status.style.color = '#10b981';
+      }
+    }
+  }
+
+  async function handleAadhaarAiFiles(files, inputEl = null) {
     const st = getAppState();
-    const imgs = Array.from(files).filter((f) => f.type.startsWith('image/')).slice(0, 2);
-    if (!imgs.length || !st?.front) return;
+    const imgs = Array.from(files).filter(isImageFile).slice(0, 2);
+    if (!imgs.length || !st?.front) {
+      if (inputEl) inputEl.value = '';
+      return;
+    }
 
     const autoSet = document.getElementById('autoSetCheck')?.checked !== false;
 
     try {
-      for (let i = 0; i < imgs.length; i++) {
+      // Read ALL files into memory FIRST before clearing inputEl!
+      uiProgress(true, 'Loading photo...', 15);
+      const loadedImgs = [];
+      for (const f of imgs) {
+        loadedImgs.push(await readFileToResizedImg(f, 1550));
+      }
+
+      for (let i = 0; i < loadedImgs.length; i++) {
+        const img = loadedImgs[i];
         const target = st.nextTarget || 'front';
         if (typeof window.setNextTarget === 'function') {
           window.setNextTarget(target === 'front' ? 'back' : 'front');
+        } else {
+          st.nextTarget = target === 'front' ? 'back' : 'front';
         }
 
-        uiProgress(true, `✨ Gemini AI locking ${target.toUpperCase()} card...`, 30 + i * 35);
-        const img = await resizeFileToImg(imgs[i], 1550);
         st[target].rawImg = img;
+        uiProgress(true, `✨ Gemini AI locking ${target.toUpperCase()} card...`, 40 + i * 25);
 
         const det = await aiDetectCardCorners(img, 'card');
         st[target].corners = det.corners;
@@ -295,11 +345,7 @@
         if (autoSet) {
           uiProgress(true, `Straightening ${target.toUpperCase()}...`, 85);
           st[target].warpedCanvas = window.warpPerspectivePreservingRatio(img, det.corners);
-          if (typeof window.processAadhaarSide === 'function') {
-            window.processAadhaarSide(target);
-          } else if (typeof window.reprocessAllAadhaar === 'function') {
-            window.reprocessAllAadhaar();
-          }
+          refreshAadhaarSide(st, target);
           window.renderA4?.();
           uiToast(
             det.source === 'gemini'
@@ -313,8 +359,9 @@
       }
     } catch (err) {
       console.error('AI Aadhaar crop error:', err);
-      uiToast('Crop error — try again');
+      uiToast('Upload error — try again');
     } finally {
+      if (inputEl) inputEl.value = '';
       uiProgress(false);
     }
   }
@@ -332,31 +379,34 @@
         const det = await aiDetectCardCorners(st[side].rawImg, 'card');
         st[side].corners = det.corners;
         st[side].warpedCanvas = window.warpPerspectivePreservingRatio(st[side].rawImg, det.corners);
-        if (typeof window.processAadhaarSide === 'function') window.processAadhaarSide(side);
+        refreshAadhaarSide(st, side);
       }
-      if (typeof window.processAadhaarSide !== 'function') window.reprocessAllAadhaar?.();
       window.renderA4?.();
-      uiToast('✨ Both sides AI tight-cropped!');
+      uiToast('✨ AI Tight Crop applied!');
     } finally {
       uiProgress(false);
     }
   }
 
-  // ---------------- MULTI-PAGE AI UPLOAD ----------------
-  async function handleMultiAiFiles(files) {
+  async function handleMultiAiFiles(files, inputEl = null) {
     const st = getAppState();
-    const imageFiles = Array.from(files).filter((f) => f.type.startsWith('image/'));
-    if (!imageFiles.length || !st || !Array.isArray(st.docs)) return;
+    const imageFiles = Array.from(files).filter(isImageFile);
+    if (!imageFiles.length || !st || !Array.isArray(st.docs)) {
+      if (inputEl) inputEl.value = '';
+      return;
+    }
 
-    const MAX = 50;
-    const avail = MAX - st.docs.length;
-    if (avail <= 0) return alert('Max 50 pages reached.');
+    const avail = 50 - st.docs.length;
+    if (avail <= 0) {
+      if (inputEl) inputEl.value = '';
+      return alert('Max 50 pages reached.');
+    }
     const batch = imageFiles.slice(0, avail);
 
     try {
       for (let i = 0; i < batch.length; i++) {
         uiProgress(true, `✨ Gemini AI cropping page ${i + 1} / ${batch.length}...`, Math.round(((i + 1) / batch.length) * 100));
-        const img = await resizeFileToImg(batch[i], 1450);
+        const img = await readFileToResizedImg(batch[i], 1450);
         const rawC = document.createElement('canvas');
         rawC.width = img.width; rawC.height = img.height;
         rawC.getContext('2d').drawImage(img, 0, 0);
@@ -385,13 +435,12 @@
       console.error(err);
       uiToast('Multi-page AI crop failed');
     } finally {
+      if (inputEl) inputEl.value = '';
       uiProgress(false);
     }
   }
 
-  // ---------------- UI & HOOK INJECTION ----------------
   function initGeminiAutoCrop() {
-    // 1. Add "✨ AI Crop" checkbox in Aadhaar header & "✨ AI Re-Crop" button in quick-row
     const autoSetLabel = document.getElementById('autoSetCheck')?.closest('label');
     if (autoSetLabel && !document.getElementById('aiAutoCropCheck')) {
       const wrap = document.createElement('div');
@@ -401,7 +450,6 @@
 
       const aiLbl = document.createElement('label');
       aiLbl.className = 'inline-check';
-      aiLbl.title = 'Use Gemini Vision AI for tight-fit 4-corner crop';
       aiLbl.innerHTML = `<input type="checkbox" id="aiAutoCropCheck" checked /> ✨ AI Crop`;
       wrap.appendChild(aiLbl);
     }
@@ -416,7 +464,6 @@
       aadhaarQuickRow.insertBefore(btn, aadhaarQuickRow.lastElementChild);
     }
 
-    // 2. Add "✨ AI Crop" checkbox in Multi-Page controls
     const multiAutoLbl = document.getElementById('multiAutoCropCheck')?.closest('label');
     if (multiAutoLbl && !document.getElementById('multiAiCropCheck')) {
       const lbl = document.createElement('label');
@@ -425,7 +472,6 @@
       multiAutoLbl.insertAdjacentElement('afterend', lbl);
     }
 
-    // 3. Upgrade Crop Modal "Auto" button to use Gemini Vision AI!
     const origRunAuto = window.runAutoDetect;
     window.runAutoDetect = async function () {
       const st = getAppState();
@@ -448,7 +494,6 @@
       }
     };
 
-    // 4. Intercept Aadhaar Upload & Drop when ✨ AI Crop is ON
     const canHandleAadhaar = () => {
       const st = getAppState();
       return Boolean(
@@ -463,9 +508,7 @@
       aadhaarInput.addEventListener('change', (e) => {
         if (!canHandleAadhaar() || !e.target.files?.length) return;
         e.stopImmediatePropagation();
-        const files = Array.from(e.target.files);
-        aadhaarInput.value = '';
-        handleAadhaarAiFiles(files);
+        handleAadhaarAiFiles(Array.from(e.target.files), aadhaarInput);
       }, true);
     }
 
@@ -476,11 +519,10 @@
         e.preventDefault();
         e.stopImmediatePropagation();
         aadhaarDrop.classList.remove('dragover');
-        handleAadhaarAiFiles(Array.from(e.dataTransfer.files));
+        handleAadhaarAiFiles(Array.from(e.dataTransfer.files), null);
       }, true);
     }
 
-    // 5. Intercept Multi-Page Upload & Drop when Auto-Crop + ✨ AI Crop are ON
     const canHandleMulti = () => {
       const st = getAppState();
       return Boolean(
@@ -497,9 +539,7 @@
       multiInput.addEventListener('change', (e) => {
         if (!canHandleMulti() || !e.target.files?.length) return;
         e.stopImmediatePropagation();
-        const files = Array.from(e.target.files);
-        multiInput.value = '';
-        handleMultiAiFiles(files);
+        handleMultiAiFiles(Array.from(e.target.files), multiInput);
       }, true);
     }
 
@@ -510,7 +550,7 @@
         e.preventDefault();
         e.stopImmediatePropagation();
         multiDrop.classList.remove('dragover');
-        handleMultiAiFiles(Array.from(e.dataTransfer.files));
+        handleMultiAiFiles(Array.from(e.dataTransfer.files), null);
       }, true);
     }
   }
