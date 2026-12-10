@@ -3,11 +3,59 @@ const CARD_WIDTH_MM = { small: 86, medium: 110, large: 135 };
 const aadhaarZone = document.getElementById('aadhaarDropZone');
 const aadhaarInput = document.getElementById('aadhaarFileInput');
 
+// Rename default checkbox label to "✨ AI Auto-Crop" and keep it auto-ticked
+(function setupAiAutoCropLabel() {
+  const cb = document.getElementById('autoSetCheck');
+  if (!cb) return;
+  cb.checked = true;
+  const lbl = cb.closest('label');
+  if (lbl) {
+    lbl.innerHTML = '';
+    lbl.appendChild(cb);
+    lbl.appendChild(document.createTextNode(' ✨ AI Auto-Crop'));
+  }
+})();
+
+function isValidImageFile(f) {
+  if (!f) return false;
+  if (!f.type) return true; // Android gallery/content URIs often have empty MIME
+  if (f.type.startsWith('image/')) return true;
+  return /\.(jpe?g|png|webp|bmp|gif|heic)$/i.test(f.name || '');
+}
+
+// Safe FileReader loader (fixes Android blank upload & hang issue)
+function readImageFileSafe(file, maxDim = 1400) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const img = new Image();
+      img.onload = () => {
+        if (img.width > maxDim || img.height > maxDim) {
+          const sc = maxDim / Math.max(img.width, img.height);
+          const c = document.createElement('canvas');
+          c.width = Math.round(img.width * sc);
+          c.height = Math.round(img.height * sc);
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          const out = new Image();
+          out.onload = () => resolve(out);
+          out.onerror = () => resolve(img);
+          out.src = c.toDataURL('image/jpeg', 0.93);
+        } else {
+          resolve(img);
+        }
+      };
+      img.onerror = () => reject(new Error('Image decode failed'));
+      img.src = ev.target.result;
+    };
+    reader.onerror = () => reject(new Error('File read failed'));
+    reader.readAsDataURL(file);
+  });
+}
+
 aadhaarZone.addEventListener('click', () => aadhaarInput.click());
 aadhaarInput.addEventListener('change', (e) => {
   if (e.target.files?.length) {
-    handleAadhaarFiles(Array.from(e.target.files));
-    aadhaarInput.value = '';
+    handleAadhaarFiles(Array.from(e.target.files), aadhaarInput);
   }
 });
 aadhaarZone.addEventListener('dragover', (e) => { e.preventDefault(); aadhaarZone.classList.add('dragover'); });
@@ -15,7 +63,7 @@ aadhaarZone.addEventListener('dragleave', () => aadhaarZone.classList.remove('dr
 aadhaarZone.addEventListener('drop', (e) => {
   e.preventDefault();
   aadhaarZone.classList.remove('dragover');
-  if (e.dataTransfer.files?.length) handleAadhaarFiles(Array.from(e.dataTransfer.files));
+  if (e.dataTransfer.files?.length) handleAadhaarFiles(Array.from(e.dataTransfer.files), null);
 });
 
 function setNextTarget(side) {
@@ -26,26 +74,74 @@ function setNextTarget(side) {
     side === 'front' ? 'Next Target: FRONT' : 'Next Target: BACK';
 }
 
-async function handleAadhaarFiles(files) {
-  const imgs = files.filter(f => f.type.startsWith('image/')).slice(0, 2);
-  for (const file of imgs) {
-    const target = state.nextTarget;
-    setNextTarget(target === 'front' ? 'back' : 'front');
-    const img = await fileToResizedImage(file, 1400);
-    state[target].rawImg = img;
+function showImmediateSlotPreview(side, img, statusText = 'AI Cropping...') {
+  const box = document.getElementById(side + 'PreviewBox');
+  const st = document.getElementById(side + 'Status');
+  if (box && img?.src) {
+    box.innerHTML = `<img src="${img.src}" alt="${side}" />`;
+  }
+  if (st) {
+    st.innerText = statusText;
+    st.style.color = '#38bdf8';
+  }
+}
 
-    const autoSet = document.getElementById('autoSetCheck').checked;
-    if (autoSet) {
-      const det = await detectCardCornersAsync(img);
-      const corners = det ? det.corners : getDefaultCorners(img, 0.02);
-      state[target].corners = corners;
-      state[target].warpedCanvas = await warpPerspectiveAsync(img, corners);
-      await processAadhaarSide(target);
-      renderA4();
-      showToast(`${target.toUpperCase()} added`);
-    } else {
-      openCropModal({ mode: 'aadhaar', side: target }, img, true);
+async function handleAadhaarFiles(files, inputEl = null) {
+  const imgs = Array.from(files || []).filter(isValidImageFile).slice(0, 2);
+  if (!imgs.length) {
+    if (inputEl) inputEl.value = '';
+    return;
+  }
+
+  const aiAutoCrop = document.getElementById('autoSetCheck')?.checked !== false;
+
+  try {
+    // Read all selected files into memory FIRST (before clearing inputEl!)
+    setProgress(true, 'Loading photo...', 15);
+    const loadedImgs = [];
+    for (const file of imgs) {
+      loadedImgs.push(await readImageFileSafe(file, 1400));
     }
+
+    for (let i = 0; i < loadedImgs.length; i++) {
+      const img = loadedImgs[i];
+      const target = state.nextTarget || 'front';
+      setNextTarget(target === 'front' ? 'back' : 'front');
+      state[target].rawImg = img;
+
+      // Immediately show uploaded image in Front/Back preview box!
+      showImmediateSlotPreview(target, img, aiAutoCrop ? 'AI Cropping...' : 'Adjust Crop');
+
+      if (aiAutoCrop) {
+        setProgress(true, `✨ Gemini AI cropping ${target.toUpperCase()}...`, 45 + i * 25);
+        const det = typeof window.aiCropDetect === 'function'
+          ? await window.aiCropDetect(img, 'card')
+          : { corners: getDefaultCorners(img, 0.01), source: 'full' };
+
+        state[target].corners = det.corners;
+        setProgress(true, `Setting ${target.toUpperCase()} on A4...`, 85);
+        state[target].warpedCanvas = await warpPerspectiveAsync(img, det.corners);
+        await processAadhaarSide(target);
+        renderA4();
+
+        if (det.source === 'gemini') {
+          showToast(`✨ ${target.toUpperCase()} AI Auto-Cropped!`);
+        } else if (det.errorMsg) {
+          showToast(det.errorMsg);
+        } else {
+          showToast(`${target.toUpperCase()} added to A4`);
+        }
+      } else {
+        setProgress(false);
+        openCropModal({ mode: 'aadhaar', side: target }, img, false, getDefaultCorners(img, 0.01));
+      }
+    }
+  } catch (err) {
+    console.error('Aadhaar upload error:', err);
+    showToast('Photo load error — please try again');
+  } finally {
+    if (inputEl) inputEl.value = '';
+    setProgress(false);
   }
 }
 window.handleAadhaarFiles = handleAadhaarFiles;
@@ -90,8 +186,7 @@ function rotateAadhaar(side) {
     if (state[side].corners) {
       state[side].corners = orderQuad(state[side].corners.map(p => ({ x: img.height - p.y, y: p.x })));
     } else {
-      const det = await detectCardCornersAsync(rot);
-      state[side].corners = det ? det.corners : getDefaultCorners(rot, 0.02);
+      state[side].corners = getDefaultCorners(rot, 0.01);
     }
     state[side].warpedCanvas = await warpPerspectiveAsync(rot, state[side].corners);
     await processAadhaarSide(side);
@@ -103,9 +198,9 @@ function updateAadhaarSlotUI(side) {
   const box = document.getElementById(side + 'PreviewBox');
   const st = document.getElementById(side + 'Status');
   if (state[side].cleanCanvas) {
-    box.innerHTML = `<img src="${state[side].cleanCanvas.toDataURL('image/jpeg', 0.72)}" alt="${side}" />`;
+    box.innerHTML = `<img src="${state[side].cleanCanvas.toDataURL('image/jpeg', 0.78)}" alt="${side}" />`;
     st.innerText = 'Ready';
-    st.style.color = '#059669';
+    st.style.color = '#10b981';
   } else {
     box.innerHTML = 'No Image';
     st.innerText = 'Empty';
@@ -119,7 +214,7 @@ function openRecropAadhaar(side) {
     aadhaarInput.click();
     return;
   }
-  openCropModal({ mode: 'aadhaar', side }, state[side].rawImg, false);
+  openCropModal({ mode: 'aadhaar', side }, state[side].rawImg, false, state[side].corners || getDefaultCorners(state[side].rawImg, 0.01));
 }
 
 function setAadhaarFilter(mode, btn) {
