@@ -352,21 +352,15 @@ async function callGeminiAgent(apiKey, contents, appContext) {
 async function callGeminiAutoCrop(apiKey, image, mode = "card") {
   const models = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
   let lastError = "Auto-crop failed";
-
   const targetDesc =
     mode === "document"
-      ? "main paper document, marksheet, certificate, form, or ID card"
+      ? "main paper document, marksheet, form, certificate, or ID card"
       : "main physical ID card (Aadhaar card, PAN card, Voter ID, Driving License) or document";
 
-  const prompt = `You are a precision document corner detector (like CamScanner Pro).
-Find the EXACT 4 outer corners of the ${targetDesc} in this photo.
-
-STRICT RULES:
-- Ignore hands, fingers, table surface, bedsheet, floor, shadows, and dark borders.
-- Lock TIGHTLY onto the true outer physical edges of the card/paper itself — leave ZERO background margin around the card, and do NOT cut off text, photo, QR code, or headers inside the card.
-- Follow tilted perspective corners accurately (tl, tr, br, bl).
-- Use normalized 0 to 1000 integer coordinates where each corner is [y, x] (y=0 top, y=1000 bottom, x=0 left, x=1000 right).
-- box_2d must be [ymin, xmin, ymax, xmax] tightly enclosing the card/document.`;
+  const prompt = `Detect the EXACT 4 outer corners of the ${targetDesc} in this photo.
+Ignore hands, fingers, table, bedsheet, shadows, and dark outer borders. Lock TIGHTLY onto the true outer card/paper edges without cutting text inside.
+Return ONLY valid JSON with normalized 0..1000 integer coordinates where each corner is [y, x] (y=0 top, y=1000 bottom, x=0 left, x=1000 right):
+{"found":true,"box_2d":[ymin,xmin,ymax,xmax],"tl":[y,x],"tr":[y,x],"br":[y,x],"bl":[y,x]}`;
 
   for (const model of models) {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
@@ -380,30 +374,17 @@ STRICT RULES:
             { inlineData: { mimeType: image.mimeType || "image/jpeg", data: image.data } },
             { text: prompt }
           ]
-        }],
-        generationConfig: {
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: "OBJECT",
-            properties: {
-              found: { type: "BOOLEAN" },
-              box_2d: { type: "ARRAY", items: { type: "INTEGER" } },
-              tl: { type: "ARRAY", items: { type: "INTEGER" } },
-              tr: { type: "ARRAY", items: { type: "INTEGER" } },
-              br: { type: "ARRAY", items: { type: "INTEGER" } },
-              bl: { type: "ARRAY", items: { type: "INTEGER" } }
-            },
-            required: ["found", "box_2d", "tl", "tr", "br", "bl"]
-          }
-        }
+        }]
       })
     });
 
     const data = await res.json().catch(() => ({}));
-    const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (res.ok && rawText) {
+    if (res.ok && data?.candidates?.[0]?.content?.parts) {
+      const raw = data.candidates[0].content.parts.map((p) => p.text || "").join("").trim();
+      const cleaned = raw.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
+      const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
       try {
-        return { ok: true, ...JSON.parse(rawText), model };
+        return { ok: true, ...JSON.parse(jsonMatch ? jsonMatch[0] : cleaned), model };
       } catch {
         lastError = "Invalid JSON from Gemini";
       }
@@ -575,7 +556,6 @@ export default {
       }
 
       try {
-        // ---- BOOTSTRAP ----
         if (path === "/api/public/bootstrap" && request.method === "GET") {
           if (!env.DB) return Response.json({ links: [], requireLogin: true, hasAdmin: false, notice: "", alertNotice: { enabled: false }, user: null });
           await ensureSchema(env.DB);
@@ -603,7 +583,6 @@ export default {
           });
         }
 
-        // ---- LIVE VACANCY FEED (PUBLIC) ----
         if (path === "/api/vacancies" && request.method === "GET") {
           const live = await fetchLiveVacancies();
           let pinned = [], portals = [];
@@ -617,7 +596,6 @@ export default {
           return Response.json({ live, pinned, portals });
         }
 
-        // ---- AUTH: REGISTER ----
         if (path === "/api/auth/register" && request.method === "POST") {
           if (!env.DB) return Response.json({ error: "Database is not configured." }, { status: 500 });
           await ensureSchema(env.DB);
@@ -651,15 +629,12 @@ export default {
             "SELECT id, name, identifier, role, status, photos_count, created_at FROM users WHERE identifier = ?"
           ).bind(identifier).first();
 
-          if (!user) {
-            return Response.json({ error: "Could not complete registration. Please try again." }, { status: 500 });
-          }
+          if (!user) return Response.json({ error: "Could not complete registration. Please try again." }, { status: 500 });
 
           const token = await signToken({ uid: user.id, role: user.role }, env);
           return Response.json({ ok: true, token, user });
         }
 
-        // ---- AUTH: LOGIN ----
         if (path === "/api/auth/login" && request.method === "POST") {
           if (!env.DB) return Response.json({ error: "Database is not configured." }, { status: 500 });
           await ensureSchema(env.DB);
@@ -677,18 +652,11 @@ export default {
             "SELECT * FROM users WHERE identifier = ? OR lower(trim(identifier)) = ? LIMIT 1"
           ).bind(identifier, rawId).first();
 
-          if (!userRow) {
-            return Response.json({ error: "Account not found. Please register first." }, { status: 401 });
-          }
-          if (userRow.status === "blocked") {
-            return Response.json({ error: "Your account has been suspended by the administrator." }, { status: 403 });
-          }
+          if (!userRow) return Response.json({ error: "Account not found. Please register first." }, { status: 401 });
+          if (userRow.status === "blocked") return Response.json({ error: "Your account has been suspended by the administrator." }, { status: 403 });
 
           const valid = await verifyPassword(password, userRow.password_hash);
-          if (!valid) {
-            return Response.json({ error: "Incorrect password. Please try again." }, { status: 401 });
-          }
-
+          if (!valid) return Response.json({ error: "Incorrect password. Please try again." }, { status: 401 });
           if (adminOnly && userRow.role !== "admin") {
             return Response.json({ error: "This is a standard user account, not an Admin account. Please use User Login." }, { status: 403 });
           }
@@ -711,7 +679,6 @@ export default {
           });
         }
 
-        // ---- TRACK USAGE ----
         if (path === "/api/track" && request.method === "POST") {
           if (!env.DB) return Response.json({ ok: true });
           const auth = await getAuthContext(request, env);
@@ -727,7 +694,6 @@ export default {
           return Response.json({ ok: true });
         }
 
-        // ---- ADMIN ROUTES ----
         if (path.startsWith("/api/admin/")) {
           const auth = await getAuthContext(request, env);
           if (!auth.user || auth.user.role !== "admin") {
@@ -825,7 +791,6 @@ export default {
           }
         }
 
-        // ---- PROTECTED AI ROUTES ----
         if (path === "/api/ocr" || path === "/api/chat" || path === "/api/image-edit" || path === "/api/auto-crop") {
           if (request.method !== "POST") return Response.json({ error: "Method not allowed." }, { status: 405 });
           const auth = await getAuthContext(request, env);
