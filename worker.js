@@ -349,26 +349,35 @@ async function callGeminiAgent(apiKey, contents, appContext) {
   return { ok: false, error: lastError };
 }
 
-// High-Accuracy Spatial Vision Auto-Crop using Gemini 3.8 Flash (Free Tier) + strict JSON mode
-async function callGeminiAutoCrop(apiKey, image, mode = "card", allowMulti = true) {
+// MAX-PRECISION SPATIAL VISION AUTO-CROP (Pure Tight Boundary + Lamination Exclusion, NO Rotation)
+async function callGeminiAutoCrop(apiKey, image, mode = "card", allowMulti = true, isRefinePass = false) {
   const models = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"];
   let lastError = "Auto-crop failed";
 
   const multiRule =
-    mode === "card" && allowMulti
-      ? `If the photo contains TWO separate ID cards (e.g. both Front and Back side-by-side or stacked), return BOTH as 2 items inside "cards". Otherwise return 1 item.`
-      : `Return the single main card/document as 1 item inside "cards".`;
+    mode === "card" && allowMulti && !isRefinePass
+      ? `If the photo contains TWO separate ID cards (e.g., both Front and Back placed side-by-side or stacked), return BOTH as 2 separate items inside "cards". Otherwise return 1 item.`
+      : `Return ONLY the single main printed card or paper document as 1 item inside "cards".`;
 
-  const prompt = `Detect the exact physical printed ID card(s) or paper document in this photo tightly.
-Exclude all background (bedsheets, tables, hands, fingers, dark margins, and transparent plastic lamination overhangs).
+  const refineNote = isRefinePass
+    ? `This is a zoomed-in close-up of the card. Pinpoint its 4 exact physical printed paper/PVC corners with sub-millimeter precision!`
+    : `Find the exact printed card(s) or paper document inside the photo.`;
 
-Return ONLY a JSON object with this exact format:
+  const prompt = `You are a precision document boundary detector (CamScanner Pro level).
+${refineNote}
+
+CRITICAL BOUNDARY RULES:
+- Lock TIGHTLY onto the exact opaque printed paper/PVC card edges ONLY.
+- COMPLETELY EXCLUDE: bedsheets, floral/patterned fabric, wooden/dark tables, hands, fingers, shadows, dark outer margins, and ANY transparent/clear plastic lamination rim extending beyond the white printed card!
+- Do NOT cut off any printed text, face photo, QR code, or headers inside the card.
+- Do NOT rotate coordinates — report coordinates directly as seen in the image.
+
+Return ONLY a valid JSON object matching this exact schema:
 {
   "found": true,
   "cards": [
     {
       "side": "front",
-      "top_edge": "top",
       "box_2d": [120, 100, 880, 900],
       "tl": [120, 100],
       "tr": [120, 900],
@@ -378,16 +387,11 @@ Return ONLY a JSON object with this exact format:
   ]
 }
 
-Rules:
+Field specs:
 1. ${multiRule}
-2. "box_2d": [ymin, xmin, ymax, xmax] normalized 0 to 1000 integers tightly enclosing ONLY the printed card/paper itself.
-3. "tl", "tr", "br", "bl": exact 4 outer corners [y, x] (normalized 0 to 1000 integers) of the printed card itself, matching "box_2d" closely (follow perspective angle if tilted).
-4. "side": "front" (shows face photo, Name, DOB, Government of India header), "back" (shows Address / पता, Care-of, large QR code, helpline 1947 / uidai.gov.in), or "unknown".
-5. "top_edge": which edge of the image is the TOP header of the card (e.g. "Government of India / भारत सरकार / Unique Identification Authority of India" or the top of the person's head) facing?
-   - "top" = card is already upright horizontal
-   - "left" = card is standing vertically with its top header facing the LEFT edge of the photo
-   - "bottom" = card is upside-down with its top header at the BOTTOM
-   - "right" = card is standing vertically with its top header facing the RIGHT edge of the photo`;
+2. "box_2d": [ymin, xmin, ymax, xmax] normalized 0 to 1000 integers tightly enclosing ONLY the printed card.
+3. "tl", "tr", "br", "bl": exact 4 outer corners [y, x] (normalized 0 to 1000 integers) of the printed card itself (follow perspective tilt accurately if tilted).
+4. "side": "front" (shows face photo, Name, DOB, Government of India header), "back" (shows Address / पता, Care-of, large QR code, helpline 1947 / uidai.gov.in), or "unknown".`;
 
   for (const model of models) {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
@@ -412,9 +416,12 @@ Rules:
     if (res.ok && data?.candidates?.[0]?.content?.parts) {
       const raw = data.candidates[0].content.parts.map((p) => p.text || "").join("").trim();
       const cleaned = raw.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
-      const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+      const jsonMatch = cleaned.match(/[\{\[][\s\S]*[\}\]]/);
       try {
         const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : cleaned);
+        if (Array.isArray(parsed)) {
+          return { ok: true, found: parsed.length > 0, cards: parsed, model };
+        }
         return { ok: true, ...parsed, model };
       } catch {
         lastError = `Invalid JSON (${model})`;
@@ -839,9 +846,12 @@ export default {
               env.GEMINI_API_KEY,
               body.image,
               body.mode || "card",
-              body.allowMulti !== false
+              body.allowMulti !== false,
+              Boolean(body.isRefinePass)
             );
-            if (cropRes.ok) await logUsage(env.DB, auth.user, "autocrop", "detect", 0, cropRes.model || "");
+            if (cropRes.ok && !body.isRefinePass) {
+              await logUsage(env.DB, auth.user, "autocrop", "detect", 0, cropRes.model || "");
+            }
             return Response.json(cropRes, { status: cropRes.ok ? 200 : 502 });
           }
 
