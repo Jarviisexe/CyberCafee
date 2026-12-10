@@ -349,6 +349,72 @@ async function callGeminiAgent(apiKey, contents, appContext) {
   return { ok: false, error: lastError };
 }
 
+async function callGeminiAutoCrop(apiKey, image, mode = "card") {
+  const models = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
+  let lastError = "Auto-crop failed";
+
+  const targetDesc =
+    mode === "document"
+      ? "main paper document, marksheet, certificate, form, or ID card"
+      : "main physical ID card (Aadhaar card, PAN card, Voter ID, Driving License) or document";
+
+  const prompt = `You are a precision document corner detector (like CamScanner Pro).
+Find the EXACT 4 outer corners of the ${targetDesc} in this photo.
+
+STRICT RULES:
+- Ignore hands, fingers, table surface, bedsheet, floor, shadows, and dark borders.
+- Lock TIGHTLY onto the true outer physical edges of the card/paper itself — leave ZERO background margin around the card, and do NOT cut off text, photo, QR code, or headers inside the card.
+- Follow tilted perspective corners accurately (tl, tr, br, bl).
+- Use normalized 0 to 1000 integer coordinates where each corner is [y, x] (y=0 top, y=1000 bottom, x=0 left, x=1000 right).
+- box_2d must be [ymin, xmin, ymax, xmax] tightly enclosing the card/document.`;
+
+  for (const model of models) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify({
+        contents: [{
+          role: "user",
+          parts: [
+            { inlineData: { mimeType: image.mimeType || "image/jpeg", data: image.data } },
+            { text: prompt }
+          ]
+        }],
+        generationConfig: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: "OBJECT",
+            properties: {
+              found: { type: "BOOLEAN" },
+              box_2d: { type: "ARRAY", items: { type: "INTEGER" } },
+              tl: { type: "ARRAY", items: { type: "INTEGER" } },
+              tr: { type: "ARRAY", items: { type: "INTEGER" } },
+              br: { type: "ARRAY", items: { type: "INTEGER" } },
+              bl: { type: "ARRAY", items: { type: "INTEGER" } }
+            },
+            required: ["found", "box_2d", "tl", "tr", "br", "bl"]
+          }
+        }
+      })
+    });
+
+    const data = await res.json().catch(() => ({}));
+    const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (res.ok && rawText) {
+      try {
+        return { ok: true, ...JSON.parse(rawText), model };
+      } catch {
+        lastError = "Invalid JSON from Gemini";
+      }
+    } else {
+      lastError = data?.error?.message || `HTTP ${res.status}`;
+    }
+    if (res.status !== 404 && res.status !== 503) break;
+  }
+  return { ok: false, error: lastError };
+}
+
 async function callGeminiOcr(apiKey, image) {
   const prompt = `Extract ALL readable text and structured fields from this document/image accurately.
 Return ONLY valid JSON with these keys (use "" if not found):
@@ -760,7 +826,7 @@ export default {
         }
 
         // ---- PROTECTED AI ROUTES ----
-        if (path === "/api/ocr" || path === "/api/chat" || path === "/api/image-edit") {
+        if (path === "/api/ocr" || path === "/api/chat" || path === "/api/image-edit" || path === "/api/auto-crop") {
           if (request.method !== "POST") return Response.json({ error: "Method not allowed." }, { status: 405 });
           const auth = await getAuthContext(request, env);
           if (await isLoginRequired(env.DB) && !auth.user) {
@@ -769,6 +835,13 @@ export default {
           if (!env.GEMINI_API_KEY) return Response.json({ error: "GEMINI_API_KEY is not configured." }, { status: 500 });
 
           const body = await request.json();
+
+          if (path === "/api/auto-crop") {
+            if (!body.image?.data) return Response.json({ ok: false, error: "Image required." }, { status: 400 });
+            const cropRes = await callGeminiAutoCrop(env.GEMINI_API_KEY, body.image, body.mode || "card");
+            if (cropRes.ok) await logUsage(env.DB, auth.user, "autocrop", "detect", 0, body.mode || "card");
+            return Response.json(cropRes, { status: cropRes.ok ? 200 : 502 });
+          }
 
           if (path === "/api/ocr") {
             if (!body.image?.data) return Response.json({ error: "An image is required for OCR." }, { status: 400 });
