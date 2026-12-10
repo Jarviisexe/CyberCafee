@@ -1,16 +1,227 @@
 (function () {
-  function canvasRegionToBase64(src, rx, ry, rw, rh, maxDim = 896, quality = 0.84) {
-    const sc = Math.min(1, maxDim / Math.max(rw, rh));
+  const MODEL_URL = '/models/docaligner-lcnet100.onnx';
+  const ORT_CDN = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/';
+  const CACHE_NAME = 'docstudio-docaligner-v1';
+  const INPUT_SIZE = 256;
+
+  let _ortSession = null;
+  let _loadingPromise = null;
+  let _modelMissing = false;
+
+  function loadScriptOnce(src) {
+    return new Promise((resolve, reject) => {
+      if (window.ort) return resolve();
+      const existing = document.querySelector(`script[src="${src}"]`);
+      if (existing) {
+        existing.addEventListener('load', resolve);
+        existing.addEventListener('error', reject);
+        return;
+      }
+      const s = document.createElement('script');
+      s.src = src;
+      s.async = true;
+      s.onload = resolve;
+      s.onerror = () => reject(new Error('Failed to load ONNX Runtime'));
+      document.head.appendChild(s);
+    });
+  }
+
+  async function fetchModelBytes(onProgress) {
+    // 1. Check browser Cache API first (instant 0ms load after first visit!)
+    try {
+      if ('caches' in window) {
+        const cache = await caches.open(CACHE_NAME);
+        const cached = await cache.match(MODEL_URL);
+        if (cached) {
+          return new Uint8Array(await cached.arrayBuffer());
+        }
+      }
+    } catch {}
+
+    // 2. Download from your own Cloudflare static assets (/models/docaligner-lcnet100.onnx)
+    const res = await fetch(MODEL_URL);
+    if (!res.ok) {
+      if (res.status === 404) _modelMissing = true;
+      throw new Error(res.status === 404 ? 'MODEL_404' : `HTTP ${res.status}`);
+    }
+
+    const total = Number(res.headers.get('content-length')) || 4767987;
+    let bytes;
+    if (res.body && typeof res.body.getReader === 'function') {
+      const reader = res.body.getReader();
+      const chunks = [];
+      let received = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        received += value.length;
+        if (onProgress) onProgress(Math.min(95, Math.round((received / total) * 100)));
+      }
+      bytes = new Uint8Array(received);
+      let off = 0;
+      for (const ch of chunks) { bytes.set(ch, off); off += ch.length; }
+    } else {
+      bytes = new Uint8Array(await res.arrayBuffer());
+    }
+
+    // Save into Cache API so next time it opens offline in 0ms!
+    try {
+      if ('caches' in window) {
+        const cache = await caches.open(CACHE_NAME);
+        await cache.put(MODEL_URL, new Response(bytes.slice().buffer, {
+          headers: { 'Content-Type': 'application/octet-stream' }
+        }));
+      }
+    } catch {}
+
+    return bytes;
+  }
+
+  async function ensureDocAlignerSession(showLoader = false) {
+    if (_ortSession) return _ortSession;
+    if (_loadingPromise) return _loadingPromise;
+
+    _loadingPromise = (async () => {
+      try {
+        if (showLoader) setProgress(true, '⚡ Loading DocAligner AI (One-time 4.5 MB)...', 15);
+        await loadScriptOnce(ORT_CDN + 'ort.min.js');
+
+        // Single-threaded SIMD WASM: 100% compatible with Android, iOS Safari & Desktop without COOP headers
+        window.ort.env.wasm.wasmPaths = ORT_CDN;
+        window.ort.env.wasm.numThreads = 1;
+        window.ort.env.wasm.simd = true;
+        window.ort.env.logLevel = 'error';
+
+        const modelBytes = await fetchModelBytes((pct) => {
+          if (showLoader) setProgress(true, `📥 Caching DocAligner AI (${pct}%)...`, Math.max(15, pct));
+        });
+
+        if (showLoader) setProgress(true, '⚡ Initializing DocAligner Neural Engine...', 96);
+        _ortSession = await window.ort.InferenceSession.create(modelBytes, {
+          executionProviders: ['wasm'],
+          graphOptimizationLevel: 'all'
+        });
+        _modelMissing = false;
+        return _ortSession;
+      } catch (err) {
+        _loadingPromise = null;
+        throw err;
+      }
+    })();
+
+    return _loadingPromise;
+  }
+
+  // Preprocess: resize to 256x256, NCHW Float32 normalized by /255.0
+  function buildInputTensor(img, useBgr = true) {
     const c = document.createElement('canvas');
-    c.width = Math.max(64, Math.round(rw * sc));
-    c.height = Math.max(64, Math.round(rh * sc));
-    const ctx = c.getContext('2d');
+    c.width = INPUT_SIZE;
+    c.height = INPUT_SIZE;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(src, rx, ry, rw, rh, 0, 0, c.width, c.height);
-    const b64 = c.toDataURL('image/jpeg', quality).split(',')[1];
+    ctx.drawImage(img, 0, 0, INPUT_SIZE, INPUT_SIZE);
+    const rgba = ctx.getImageData(0, 0, INPUT_SIZE, INPUT_SIZE).data;
     c.width = 0; c.height = 0;
-    return b64;
+
+    const plane = INPUT_SIZE * INPUT_SIZE;
+    const floatData = new Float32Array(3 * plane);
+    const inv255 = 1 / 255;
+
+    for (let i = 0; i < plane; i++) {
+      const p = i * 4;
+      const r = rgba[p] * inv255;
+      const g = rgba[p + 1] * inv255;
+      const b = rgba[p + 2] * inv255;
+      if (useBgr) {
+        floatData[i] = b;
+        floatData[plane + i] = g;
+        floatData[2 * plane + i] = r;
+      } else {
+        floatData[i] = r;
+        floatData[plane + i] = g;
+        floatData[2 * plane + i] = b;
+      }
+    }
+    return new window.ort.Tensor('float32', floatData, [1, 3, INPUT_SIZE, INPUT_SIZE]);
+  }
+
+  // Sub-pixel connected-component centroid decoding for DocAligner 4-channel heatmaps
+  function decodeHeatmaps(outTensor, origW, origH) {
+    const dims = outTensor.dims; // [1, 4, H, W]
+    if (!dims || dims.length !== 4 || dims[1] < 4) return null;
+
+    const hmH = dims[2];
+    const hmW = dims[3];
+    const plane = hmH * hmW;
+    const data = outTensor.data;
+
+    const pts = [];
+    let minConf = 1;
+    let sumConf = 0;
+
+    for (let ch = 0; ch < 4; ch++) {
+      const base = ch * plane;
+      let maxVal = -Infinity;
+      let peakIdx = 0;
+
+      for (let i = 0; i < plane; i++) {
+        const v = data[base + i];
+        if (v > maxVal) { maxVal = v; peakIdx = i; }
+      }
+
+      if (maxVal < 0.14) return null;
+      minConf = Math.min(minConf, maxVal);
+      sumConf += maxVal;
+
+      // BFS around peak to compute intensity-weighted sub-pixel centroid of corner blob
+      const thresh = Math.max(0.10, Math.min(0.30, maxVal * 0.45));
+      const visited = new Uint8Array(plane);
+      const queue = [peakIdx];
+      visited[peakIdx] = 1;
+
+      let head = 0;
+      let wSum = 0, xSum = 0, ySum = 0;
+
+      while (head < queue.length) {
+        const idx = queue[head++];
+        const val = data[base + idx];
+        const px = idx % hmW;
+        const py = (idx / hmW) | 0;
+
+        wSum += val;
+        xSum += px * val;
+        ySum += py * val;
+
+        if (px > 0 && !visited[idx - 1] && data[base + idx - 1] >= thresh) {
+          visited[idx - 1] = 1; queue.push(idx - 1);
+        }
+        if (px + 1 < hmW && !visited[idx + 1] && data[base + idx + 1] >= thresh) {
+          visited[idx + 1] = 1; queue.push(idx + 1);
+        }
+        if (py > 0 && !visited[idx - hmW] && data[base + idx - hmW] >= thresh) {
+          visited[idx - hmW] = 1; queue.push(idx - hmW);
+        }
+        if (py + 1 < hmH && !visited[idx + hmW] && data[base + idx + hmW] >= thresh) {
+          visited[idx + hmW] = 1; queue.push(idx + hmW);
+        }
+      }
+
+      const cx = wSum > 0 ? xSum / wSum : (peakIdx % hmW);
+      const cy = wSum > 0 ? ySum / wSum : ((peakIdx / hmW) | 0);
+
+      pts.push({
+        x: Math.max(0, Math.min(origW, ((cx + 0.5) / hmW) * origW)),
+        y: Math.max(0, Math.min(origH, ((cy + 0.5) / hmH) * origH))
+      });
+    }
+
+    const ordered = orderQuad(pts);
+    const area = polyArea(ordered);
+    if (area < origW * origH * 0.04 || area > origW * origH * 0.998) return null;
+
+    return { corners: ordered, minConf, avgConf: sumConf / 4 };
   }
 
   function polyArea(q) {
@@ -22,23 +233,6 @@
     return Math.abs(a) / 2;
   }
 
-  function getQuadBounds(q) {
-    const xs = q.map((p) => p.x);
-    const ys = q.map((p) => p.y);
-    const minX = Math.min(...xs), maxX = Math.max(...xs);
-    const minY = Math.min(...ys), maxY = Math.max(...ys);
-    return { minX, minY, maxX, maxY, w: maxX - minX, h: maxY - minY };
-  }
-
-  function boxOverlapRatio(q1, q2) {
-    const b1 = getQuadBounds(q1), b2 = getQuadBounds(q2);
-    const ix = Math.max(0, Math.min(b1.maxX, b2.maxX) - Math.max(b1.minX, b2.minX));
-    const iy = Math.max(0, Math.min(b1.maxY, b2.maxY) - Math.max(b1.minY, b2.minY));
-    const inter = ix * iy;
-    const minA = Math.max(1, Math.min(b1.w * b1.h, b2.w * b2.h));
-    return inter / minA;
-  }
-
   function intersectLines(p1, p2, p3, p4) {
     const a1 = p2.y - p1.y, b1 = p1.x - p2.x, c1 = a1 * p1.x + b1 * p1.y;
     const a2 = p4.y - p3.y, b2 = p3.x - p4.x, c2 = a2 * p3.x + b2 * p3.y;
@@ -47,11 +241,10 @@
     return { x: (b2 * c1 - b1 * c2) / det, y: (a1 * c2 - a2 * c1) / det };
   }
 
-  // Stage 3: Dual-Metric Paper-Boundary + Median-Gradient Edge Snapper
-  // Steps cleanly past lamination rims & dark margins without cutting text inside the card
-  function snapQuadToSharpEdges(img, corners) {
+  // Gentle ±2% micro-snapper to trim thin lamination plastic rim / dark border halo cleanly
+  function polishDocAlignerEdges(img, corners) {
     const W = img.width, H = img.height;
-    const scale = Math.min(1, 680 / Math.max(W, H));
+    const scale = Math.min(1, 640 / Math.max(W, H));
     const aw = Math.max(80, Math.round(W * scale));
     const ah = Math.max(80, Math.round(H * scale));
 
@@ -62,12 +255,11 @@
     const data = ctx.getImageData(0, 0, aw, ah).data;
     off.width = 0; off.height = 0;
 
-    const sampleRGB = (x, y) => {
+    const sampleLum = (x, y) => {
       const ix = Math.max(0, Math.min(aw - 1, Math.round(x)));
       const iy = Math.max(0, Math.min(ah - 1, Math.round(y)));
       const p = (iy * aw + ix) * 4;
-      const r = data[p], g = data[p + 1], b = data[p + 2];
-      return { r, g, b, lum: 0.299 * r + 0.587 * g + 0.114 * b };
+      return 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2];
     };
 
     const q = corners.map((p) => ({ x: p.x * scale, y: p.y * scale }));
@@ -75,10 +267,8 @@
     const cy = (q[0].y + q[1].y + q[2].y + q[3].y) / 4;
 
     const snappedLines = [];
-    const bounds = getQuadBounds(q);
-    const refSpan = Math.min(bounds.w, bounds.h);
-    const maxShiftOut = Math.max(6, Math.round(refSpan * 0.036));
-    const maxShiftIn = Math.max(8, Math.round(refSpan * 0.055));
+    const maxShiftOut = Math.max(4, Math.round(Math.min(aw, ah) * 0.015));
+    const maxShiftIn = Math.max(6, Math.round(Math.min(aw, ah) * 0.024));
 
     for (let e = 0; e < 4; e++) {
       const p1 = q[e], p2 = q[(e + 1) % 4];
@@ -91,52 +281,29 @@
         nx = -nx; ny = -ny;
       }
 
-      let bestOffset = 0;
-      let bestScore = -1;
-      const samples = 28;
-
+      let bestOffset = 0, bestScore = -1;
       for (let d = -maxShiftOut; d <= maxShiftIn; d++) {
-        const edgeStrengths = [];
-        let darkInsideCount = 0;
-        let brightInsideCount = 0;
-
-        for (let s = 0; s < samples; s++) {
-          const t = 0.09 + (s / (samples - 1)) * 0.82;
+        const grads = [];
+        let darkIn = 0;
+        for (let s = 0; s < 24; s++) {
+          const t = 0.10 + (s / 23) * 0.80;
           const sx = p1.x + ex * t + nx * d;
           const sy = p1.y + ey * t + ny * d;
           if (sx < 3 || sx >= aw - 3 || sy < 3 || sy >= ah - 3) continue;
-
-          const pIn = sampleRGB(sx + nx * 2.5, sy + ny * 2.5);
-          const pOut = sampleRGB(sx - nx * 2.5, sy - ny * 2.5);
-          const colorDist = (Math.abs(pIn.r - pOut.r) + Math.abs(pIn.g - pOut.g) + Math.abs(pIn.b - pOut.b)) / 3;
-          const lumDiff = Math.abs(pIn.lum - pOut.lum);
-
-          if (pIn.lum < 105) darkInsideCount++;
-          if (pIn.lum > 155) brightInsideCount++;
-
-          // Bonus when stepping from darker/colored background onto clean brighter paper inside
-          const paperBonus = pIn.lum > pOut.lum + 12 && pIn.lum > 145 ? 1.22 : 1.0;
-          edgeStrengths.push((lumDiff * 0.65 + colorDist * 0.45) * paperBonus);
+          const lIn = sampleLum(sx + nx * 2, sy + ny * 2);
+          const lOut = sampleLum(sx - nx * 2, sy - ny * 2);
+          if (lIn < 100) darkIn++;
+          grads.push(Math.abs(lIn - lOut) * (lIn > lOut + 10 && lIn > 150 ? 1.18 : 1.0));
         }
-
-        if (edgeStrengths.length < 10) continue;
-        // Safety guard: do NOT step inward into printed text / dark photo inside the card
-        if (d > 2 && darkInsideCount / edgeStrengths.length > 0.32) break;
-
-        edgeStrengths.sort((a, b) => a - b);
-        const med = edgeStrengths[Math.floor(edgeStrengths.length * 0.56)];
-        const paperRatio = brightInsideCount / edgeStrengths.length;
-        const distWeight = 1 - Math.abs(d) / (maxShiftOut + maxShiftIn + 14);
-        const score = med * (0.76 + 0.24 * distWeight) * (0.9 + 0.15 * paperRatio);
-
-        if (score > bestScore) {
-          bestScore = score;
-          bestOffset = d;
-        }
+        if (grads.length < 10) continue;
+        if (d > 2 && darkIn / grads.length > 0.30) break;
+        grads.sort((a, b) => a - b);
+        const med = grads[Math.floor(grads.length * 0.56)];
+        const score = med * (0.82 + 0.18 * (1 - Math.abs(d) / (maxShiftOut + maxShiftIn + 10)));
+        if (score > bestScore) { bestScore = score; bestOffset = d; }
       }
 
-      // Apply snap if edge contrast is clear, plus micro-trim (+0.9px inward) to remove background hairline
-      const shift = bestScore >= 14 ? bestOffset + 0.9 : 0.6;
+      const shift = bestScore >= 16 ? bestOffset + 0.5 : 0;
       snappedLines.push([
         { x: p1.x + nx * shift, y: p1.y + ny * shift },
         { x: p2.x + nx * shift, y: p2.y + ny * shift }
@@ -156,203 +323,71 @@
       });
     }
 
-    const origA = polyArea(corners), refA = polyArea(refined);
-    if (refA < origA * 0.68 || refA > origA * 1.25) return corners;
+    const a0 = polyArea(corners), a1 = polyArea(refined);
+    if (a1 < a0 * 0.80 || a1 > a0 * 1.18) return corners;
     return orderQuad(refined);
   }
 
-  function parseSingleCardItem(item, W, H) {
-    if (!item || typeof item !== 'object') return null;
-
-    const toPt = (arr) => {
-      if (!Array.isArray(arr) || arr.length < 2) return null;
-      let y = Number(arr[0]), x = Number(arr[1]);
-      if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-      if (x <= 1 && y <= 1 && (x > 0 || y > 0)) { x *= 1000; y *= 1000; }
-      return {
-        x: Math.max(0, Math.min(W, (x / 1000) * W)),
-        y: Math.max(0, Math.min(H, (y / 1000) * H))
-      };
-    };
-
-    // 1. Native Gemini high-accuracy box_2d
-    let boxQuad = null;
-    if (Array.isArray(item.box_2d) && item.box_2d.length === 4) {
-      let [ymin, xmin, ymax, xmax] = item.box_2d.map(Number);
-      if ([ymin, xmin, ymax, xmax].every(Number.isFinite)) {
-        if (xmax <= 1 && ymax <= 1) { ymin *= 1000; xmin *= 1000; ymax *= 1000; xmax *= 1000; }
-        if (xmax > xmin + 30 && ymax > ymin + 30) {
-          boxQuad = [
-            { x: Math.max(0, (xmin / 1000) * W), y: Math.max(0, (ymin / 1000) * H) },
-            { x: Math.min(W, (xmax / 1000) * W), y: Math.max(0, (ymin / 1000) * H) },
-            { x: Math.min(W, (xmax / 1000) * W), y: Math.min(H, (ymax / 1000) * H) },
-            { x: Math.max(0, (xmin / 1000) * W), y: Math.min(H, (ymax / 1000) * H) }
-          ];
-        }
-      }
-    }
-
-    // 2. Perspective corners (tl, tr, br, bl), cross-checked against box_2d
-    let cornerQuad = null;
-    const pts = [toPt(item.tl), toPt(item.tr), toPt(item.br), toPt(item.bl)];
-    if (pts.every(Boolean)) {
-      const ordered = orderQuad(pts);
-      const area = polyArea(ordered);
-      if (area >= W * H * 0.04 && area <= W * H * 0.998) {
-        if (!boxQuad) {
-          cornerQuad = ordered;
-        } else {
-          const boxArea = polyArea(boxQuad);
-          if (area >= boxArea * 0.72 && area <= boxArea * 1.15) {
-            cornerQuad = ordered;
-          }
-        }
-      }
-    }
-
-    const quad = cornerQuad || boxQuad;
-    if (!quad) return null;
-
-    const rawSide = String(item.side || '').toLowerCase();
-    const side = rawSide === 'front' ? 'front' : (rawSide === 'back' ? 'back' : 'unknown');
-    return { corners: quad, side };
-  }
-
-  async function callAutoCropApi(base64, mode, allowMulti, isRefinePass = false) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 16000);
+  // Main Public Function: Instant (~0.05s) Offline DocAligner ONNX Corner Detection!
+  async function docAlignerDetect(img, showFirstLoad = true) {
     try {
-      const res = await fetch('/api/auto-crop', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          mode,
-          allowMulti,
-          isRefinePass,
-          image: { mimeType: 'image/jpeg', data: base64 }
-        })
-      });
-      clearTimeout(timer);
-      const data = await res.json().catch(() => null);
-      if (!res.ok) return { ok: false, error: data?.error || `HTTP ${res.status}` };
-      return data || { ok: false, error: 'Empty AI response' };
+      const session = await ensureDocAlignerSession(showFirstLoad);
+      const inputName = session.inputNames[0];
+      const outputName = session.outputNames[0];
+
+      // Run with BGR (official DocAligner OpenCV format)
+      const tensorBgr = buildInputTensor(img, true);
+      const resBgr = await session.run({ [inputName]: tensorBgr });
+      let best = decodeHeatmaps(resBgr[outputName], img.width, img.height);
+
+      // Self-check RGB only if BGR confidence is weak (< 0.35)
+      if (!best || best.minConf < 0.35) {
+        const tensorRgb = buildInputTensor(img, false);
+        const resRgb = await session.run({ [inputName]: tensorRgb });
+        const cand = decodeHeatmaps(resRgb[outputName], img.width, img.height);
+        if (cand && (!best || cand.avgConf > best.avgConf)) best = cand;
+      }
+
+      if (best && best.corners) {
+        const polished = polishDocAlignerEdges(img, best.corners);
+        return { corners: polished, source: 'docaligner', confidence: best.avgConf };
+      }
     } catch (err) {
-      clearTimeout(timer);
-      return { ok: false, error: err?.name === 'AbortError' ? 'AI timeout — slow network' : (err?.message || 'Network error') };
-    }
-  }
-
-  // Stage 2: Automatic 2nd Sniper Zoom-In Pass when card occupies < 68% of image
-  async function sniperRefineCard(img, card, mode) {
-    const W = img.width, H = img.height;
-    const b = getQuadBounds(card.corners);
-    const areaFrac = (b.w * b.h) / (W * H);
-
-    // Only run 2nd pass when card has large background around it
-    if (areaFrac >= 0.68 || b.w < 120 || b.h < 120) return card;
-
-    const padX = b.w * 0.14;
-    const padY = b.h * 0.14;
-    const rx = Math.max(0, Math.floor(b.minX - padX));
-    const ry = Math.max(0, Math.floor(b.minY - padY));
-    const rx2 = Math.min(W, Math.ceil(b.maxX + padX));
-    const ry2 = Math.min(H, Math.ceil(b.maxY + padY));
-    const rw = rx2 - rx, rh = ry2 - ry;
-    if (rw < 100 || rh < 100) return card;
-
-    const subB64 = canvasRegionToBase64(img, rx, ry, rw, rh, 896, 0.86);
-    const data2 = await callAutoCropApi(subB64, mode, false, true);
-    if (!data2 || !data2.ok) return card;
-
-    const rawList = Array.isArray(data2.cards) && data2.cards.length ? data2.cards : (data2.box_2d || data2.tl ? [data2] : []);
-    const subCard = rawList.length ? parseSingleCardItem(rawList[0], rw, rh) : null;
-    if (!subCard) return card;
-
-    const mappedCorners = orderQuad(
-      subCard.corners.map((p) => ({
-        x: Math.max(0, Math.min(W, rx + p.x)),
-        y: Math.max(0, Math.min(H, ry + p.y))
-      }))
-    );
-
-    const a1 = polyArea(card.corners);
-    const a2 = polyArea(mappedCorners);
-    if (a2 >= a1 * 0.55 && a2 <= a1 * 1.35) {
-      return {
-        corners: mappedCorners,
-        side: subCard.side !== 'unknown' ? subCard.side : card.side,
-        source: 'gemini'
-      };
-    }
-    return card;
-  }
-
-  // Main Max-Smart Multi-Card AI Detector (No Auto-Rotate!)
-  async function aiCropDetectMulti(img, mode = 'card', allowMulti = true) {
-    const W = img.width, H = img.height;
-    const base64 = canvasRegionToBase64(img, 0, 0, W, H, 896, 0.84);
-    const data = await callAutoCropApi(base64, mode, allowMulti, false);
-
-    if (data && data.ok) {
-      const rawList = Array.isArray(data.cards) && data.cards.length ? data.cards : (data.box_2d || data.tl ? [data] : []);
-      const parsed = [];
-
-      for (const item of rawList.slice(0, allowMulti ? 2 : 1)) {
-        const c = parseSingleCardItem(item, W, H);
-        if (!c) continue;
-        // Prevent duplicate overlapping detections of the same card
-        if (parsed.length && boxOverlapRatio(parsed[0].corners, c.corners) > 0.48) continue;
-        c.source = 'gemini';
-        parsed.push(c);
-      }
-
-      if (parsed.length) {
-        const finalized = [];
-        for (let i = 0; i < parsed.length; i++) {
-          let card = parsed[i];
-          // Sniper Pass 2 if card sits inside a big background
-          if (parsed.length === 1) {
-            setProgress(true, '🎯 AI Sniper refining exact edges...', 62);
-            card = await sniperRefineCard(img, card, mode);
-          }
-          card.corners = snapQuadToSharpEdges(img, card.corners);
-          finalized.push(card);
-        }
-        return { cards: finalized };
+      console.warn('DocAligner error:', err?.message || err);
+      if (err?.message === 'MODEL_404' || _modelMissing) {
+        return {
+          corners: getDefaultCorners(img, 0.01),
+          source: 'missing',
+          errorMsg: '⚠️ Upload models/docaligner-lcnet100.onnx to GitHub!'
+        };
       }
     }
 
-    // Fallback to local detector so user never gets uncropped background on network outage
-    let fallbackCorners = getDefaultCorners(img, 0.01);
+    // Fallback to local Web-Worker detector if document wasn't detected
     if (typeof detectCardCornersAsync === 'function') {
       try {
         const loc = await detectCardCornersAsync(img);
-        if (loc?.corners) fallbackCorners = snapQuadToSharpEdges(img, loc.corners);
+        if (loc?.corners) return { corners: loc.corners, source: 'fallback' };
       } catch {}
     }
 
-    return {
-      cards: [{ corners: fallbackCorners, side: 'unknown', source: 'fallback' }],
-      errorMsg: `⚠️ AI Crop: ${data?.error || 'Could not detect card'}`
-    };
+    return { corners: getDefaultCorners(img, 0.01), source: 'full' };
   }
 
-  async function aiCropDetect(img, mode = 'card') {
-    const res = await aiCropDetectMulti(img, mode, false);
-    return { ...res.cards[0], errorMsg: res.errorMsg };
-  }
-
-  // Crop Modal "Auto" button -> Max-Smart Gemini AI Crop (NO auto-rotate!)
+  // Upgrade Crop Modal "Auto" button to use Instant DocAligner AI!
   window.runAutoDetect = async function () {
     if (!state.cropImg) return;
     try {
-      setProgress(true, '✨ Gemini 3.8 AI locking exact corners...', 45);
-      const mode = state.cropTarget?.mode === 'multi' ? 'document' : 'card';
-      const det = await aiCropDetect(state.cropImg, mode);
+      const det = await docAlignerDetect(state.cropImg, true);
       state.corners = det.corners;
       zoomToCropBox();
-      showToast(det.source === 'gemini' ? '✨ Gemini AI corners locked!' : (det.errorMsg || 'Fallback crop applied'));
+      if (det.source === 'docaligner') {
+        showToast('⚡ DocAligner AI corners locked!');
+      } else if (det.errorMsg) {
+        showToast(det.errorMsg);
+      } else {
+        showToast('Auto-crop applied');
+      }
     } catch (err) {
       console.error(err);
     } finally {
@@ -360,6 +395,29 @@
     }
   };
 
-  window.aiCropDetectMulti = aiCropDetectMulti;
-  window.aiCropDetect = aiCropDetect;
+  // Also upgrade Multi-Page tab's detectCardCornersAsync seamlessly to DocAligner!
+  const _origDetectAsync = window.detectCardCornersAsync;
+  window.detectCardCornersAsync = async function (img) {
+    if (!_modelMissing) {
+      const det = await docAlignerDetect(img, false);
+      if (det?.source === 'docaligner' && det.corners) {
+        return { corners: det.corners };
+      }
+    }
+    return typeof _origDetectAsync === 'function' ? _origDetectAsync(img) : { corners: getDefaultCorners(img, 0.02) };
+  };
+
+  // Pre-warm DocAligner silently in background when user opens Aadhaar or Multi-Page tab!
+  function prewarmDocAligner() {
+    if (_ortSession || _loadingPromise || _modelMissing) return;
+    ensureDocAlignerSession(false).catch(() => {});
+  }
+
+  document.addEventListener('click', (e) => {
+    const card = e.target.closest('[onclick*="aadhaarTab"], [onclick*="multiTab"]');
+    if (card) setTimeout(prewarmDocAligner, 250);
+  }, true);
+
+  window.docAlignerDetect = docAlignerDetect;
+  window.prewarmDocAligner = prewarmDocAligner;
 })();
