@@ -3,17 +3,24 @@ const CARD_WIDTH_MM = { small: 86, medium: 110, large: 135 };
 const aadhaarZone = document.getElementById('aadhaarDropZone');
 const aadhaarInput = document.getElementById('aadhaarFileInput');
 
-// Clean single auto-ticked "✨ AI Auto-Crop" checkbox
-(function setupAiAutoCropLabel() {
+// 1. Clean auto-ticked "✨ AI Auto-Crop" checkbox
+// 2. Default filter = "Original" (CamScanner/B&W/Bright stay manual!)
+(function initAadhaarDefaults() {
   const cb = document.getElementById('autoSetCheck');
-  if (!cb) return;
-  cb.checked = true;
-  const lbl = cb.closest('label');
-  if (lbl) {
-    lbl.innerHTML = '';
-    lbl.appendChild(cb);
-    lbl.appendChild(document.createTextNode(' ✨ AI Auto-Crop'));
+  if (cb) {
+    cb.checked = true;
+    const lbl = cb.closest('label');
+    if (lbl) {
+      lbl.innerHTML = '';
+      lbl.appendChild(cb);
+      lbl.appendChild(document.createTextNode(' ✨ AI Auto-Crop'));
+    }
   }
+
+  state.filter = 'original';
+  document.querySelectorAll('#aadhaarTab [data-filter]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.filter === 'original');
+  });
 })();
 
 function isValidImageFile(f) {
@@ -24,7 +31,7 @@ function isValidImageFile(f) {
 }
 
 // Fast single-pass image loader (createImageBitmap + FileReader fallback for Android/WhatsApp)
-async function readImageFileFast(file, maxDim = 1400) {
+async function readImageFileFast(file, maxDim = 1500) {
   if (typeof createImageBitmap === 'function') {
     try {
       const bmp = await createImageBitmap(file);
@@ -38,7 +45,7 @@ async function readImageFileFast(file, maxDim = 1400) {
         const img = new Image();
         img.onload = () => { c.width = 0; c.height = 0; resolve(img); };
         img.onerror = reject;
-        img.src = c.toDataURL('image/jpeg', 0.93);
+        img.src = c.toDataURL('image/jpeg', 0.94);
       });
     } catch {}
   }
@@ -57,7 +64,7 @@ async function readImageFileFast(file, maxDim = 1400) {
           const out = new Image();
           out.onload = () => { c.width = 0; c.height = 0; resolve(out); };
           out.onerror = () => resolve(img);
-          out.src = c.toDataURL('image/jpeg', 0.93);
+          out.src = c.toDataURL('image/jpeg', 0.94);
         } else {
           resolve(img);
         }
@@ -105,7 +112,7 @@ function showImmediateSlotPreview(side, img, statusText = 'AI Cropping...') {
   if (st) { st.innerText = statusText; st.style.color = '#38bdf8'; }
 }
 
-// Smart Sequential Queue: Handles rapid WhatsApp Ctrl+V pastes 1-by-1 with ZERO collision!
+// Smart Sequential Queue for WhatsApp Ctrl+V 1-by-1 Copy-Paste (Zero Collision!)
 const _aadhaarQueue = [];
 let _aadhaarBusy = false;
 
@@ -117,9 +124,8 @@ async function enqueueAadhaarFiles(files, inputEl = null) {
   }
 
   try {
-    // Decode immediately into RAM so inputEl can be cleared safely right away
     for (const file of imgs) {
-      const img = await readImageFileFast(file, 1400);
+      const img = await readImageFileFast(file, 1500);
       _aadhaarQueue.push(img);
     }
   } catch (err) {
@@ -137,19 +143,9 @@ async function enqueueAadhaarFiles(files, inputEl = null) {
 }
 
 async function applyDetectedCardToSlot(side, rawImg, cardObj) {
-  let workImg = rawImg;
-  let corners = cardObj.corners;
-
-  // Auto-Rotate upright if Gemini detected 90° / 180° / 270° rotation!
-  if (cardObj.rotation && typeof window.rotateImgAndCorners === 'function') {
-    const rot = await window.rotateImgAndCorners(workImg, corners, cardObj.rotation);
-    workImg = rot.img;
-    corners = rot.corners;
-  }
-
-  state[side].rawImg = workImg;
-  state[side].corners = corners;
-  state[side].warpedCanvas = await warpPerspectiveAsync(workImg, corners);
+  state[side].rawImg = rawImg;
+  state[side].corners = cardObj.corners;
+  state[side].warpedCanvas = await warpPerspectiveAsync(rawImg, cardObj.corners);
   await processAadhaarSide(side);
 }
 
@@ -172,61 +168,57 @@ async function drainAadhaarQueue() {
         continue;
       }
 
-      // Show instant thumbnail on current target while AI analyzes
       const previewSlot = state.nextTarget || 'front';
       if (!state[previewSlot].cleanCanvas) {
-        showImmediateSlotPreview(previewSlot, img, '✨ AI Analyzing...');
+        showImmediateSlotPreview(previewSlot, img, '✨ AI Cropping...');
       }
 
-      setProgress(true, '✨ Gemini AI detecting card, side & rotation...', 35);
+      setProgress(true, '✨ Gemini 3.8 AI detecting tight card borders...', 35);
       const res = typeof window.aiCropDetectMulti === 'function'
         ? await window.aiCropDetectMulti(img, 'card', true)
-        : { cards: [{ corners: getDefaultCorners(img, 0.01), side: 'unknown', rotation: 0, source: 'full' }] };
+        : { cards: [{ corners: getDefaultCorners(img, 0.01), side: 'unknown', source: 'full' }] };
 
       const cards = res.cards || [];
 
-      // CASE A: 1 WhatsApp photo had BOTH Front & Back (2 columns / stacked) -> Auto-Split into BOTH slots!
+      // 1 photo containing BOTH Front & Back -> Auto-Split cleanly!
       if (cards.length >= 2) {
         let frontCard = cards.find((c) => c.side === 'front');
         let backCard = cards.find((c) => c.side === 'back');
         if (!frontCard && !backCard) {
-          frontCard = cards[0];
-          backCard = cards[1];
+          frontCard = cards[0]; backCard = cards[1];
         } else if (!frontCard) {
           frontCard = cards.find((c) => c !== backCard);
         } else if (!backCard) {
           backCard = cards.find((c) => c !== frontCard);
         }
 
-        setProgress(true, '✨ Auto-splitting FRONT & BACK on A4...', 75);
+        setProgress(true, '✨ Setting FRONT & BACK on A4...', 85);
         await applyDetectedCardToSlot('front', img, frontCard);
         await applyDetectedCardToSlot('back', img, backCard);
         renderA4();
         setNextTarget('front');
-        showToast('✨ Both FRONT & BACK auto-split & set on A4!');
+        showToast('✨ Both FRONT & BACK auto-split on A4!');
         continue;
       }
 
-      // CASE B: Single card photo -> Smart Auto-Side (front/back) + Auto-Rotate!
+      // Single card -> Smart Auto Front/Back Slot (NO Auto-Rotate!)
       const card = cards[0];
       let target = state.nextTarget || 'front';
       if (card.side === 'front' || card.side === 'back') {
         target = card.side;
       }
 
-      // Restore temporary preview if AI moved photo to the other slot
       if (target !== previewSlot && !state[previewSlot].cleanCanvas) {
         updateAadhaarSlotUI(previewSlot);
       }
 
-      setProgress(true, `✨ Setting ${target.toUpperCase()} on A4...`, 80);
+      setProgress(true, `✨ Setting ${target.toUpperCase()} on A4...`, 85);
       await applyDetectedCardToSlot(target, img, card);
       renderA4();
       pickSmartNextTarget();
 
       if (card.source === 'gemini') {
-        const rotTxt = card.rotation ? ` (↻${card.rotation}° fixed)` : '';
-        showToast(`✨ ${target.toUpperCase()} AI cropped${rotTxt}!`);
+        showToast(`✨ ${target.toUpperCase()} AI tight-cropped!`);
       } else if (res.errorMsg) {
         showToast(res.errorMsg);
       } else {
@@ -296,7 +288,7 @@ function updateAadhaarSlotUI(side) {
   const box = document.getElementById(side + 'PreviewBox');
   const st = document.getElementById(side + 'Status');
   if (state[side].cleanCanvas) {
-    box.innerHTML = `<img src="${state[side].cleanCanvas.toDataURL('image/jpeg', 0.78)}" alt="${side}" />`;
+    box.innerHTML = `<img src="${state[side].cleanCanvas.toDataURL('image/jpeg', 0.80)}" alt="${side}" />`;
     st.innerText = 'Ready';
     st.style.color = '#10b981';
   } else {
