@@ -1,11 +1,11 @@
 (function () {
-  function imgToTinyBase64(img, maxDim = 448) {
+  function imgToTinyBase64(img, maxDim = 640) {
     const sc = Math.min(1, maxDim / Math.max(img.width, img.height));
     const c = document.createElement('canvas');
     c.width = Math.max(64, Math.round(img.width * sc));
     c.height = Math.max(64, Math.round(img.height * sc));
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-    return c.toDataURL('image/jpeg', 0.74).split(',')[1];
+    return c.toDataURL('image/jpeg', 0.80).split(',')[1];
   }
 
   function polyArea(q) {
@@ -25,6 +25,7 @@
     return { x: (b2 * c1 - b1 * c2) / det, y: (a1 * c2 - a2 * c1) / det };
   }
 
+  // Sub-pixel edge snapper (tightens Gemini's box flush onto the sharp printed card border)
   function snapQuadToSharpEdges(img, corners) {
     const W = img.width, H = img.height;
     const scale = Math.min(1, 560 / Math.max(W, H));
@@ -55,7 +56,7 @@
 
     const snappedLines = [];
     const maxShiftOut = Math.max(6, Math.round(Math.min(aw, ah) * 0.035));
-    const maxShiftIn = Math.max(6, Math.round(Math.min(aw, ah) * 0.028));
+    const maxShiftIn = Math.max(8, Math.round(Math.min(aw, ah) * 0.042));
 
     for (let e = 0; e < 4; e++) {
       const p1 = q[e], p2 = q[(e + 1) % 4];
@@ -83,7 +84,7 @@
         if (score > bestScore) { bestScore = score; bestOffset = d; }
       }
 
-      const shift = bestScore >= 12 ? bestOffset + 0.6 : 0;
+      const shift = bestScore >= 12 ? bestOffset + 0.8 : 0;
       snappedLines.push([
         { x: p1.x + nx * shift, y: p1.y + ny * shift },
         { x: p2.x + nx * shift, y: p2.y + ny * shift }
@@ -101,7 +102,7 @@
     }
 
     const origA = polyArea(corners), refA = polyArea(refined);
-    if (refA < origA * 0.7 || refA > origA * 1.3) return corners;
+    if (refA < origA * 0.65 || refA > origA * 1.3) return corners;
     return orderQuad(refined);
   }
 
@@ -110,46 +111,79 @@
     return [0, 90, 180, 270].includes(n) ? n : 0;
   }
 
+  function resolveRotationFromItem(item) {
+    const edge = String(item.top_edge || '').trim().toLowerCase();
+    if (edge === 'top') return 0;
+    if (edge === 'left') return 90;     // top header on LEFT -> rotate 90° CW to TOP
+    if (edge === 'bottom') return 180;  // upside-down -> rotate 180°
+    if (edge === 'right') return 270;   // top header on RIGHT -> rotate 270° CW (90° CCW)
+    if (item.rotation !== undefined) return normalizeRotation(item.rotation);
+    return 0;
+  }
+
   function parseSingleCardItem(item, W, H) {
     if (!item || typeof item !== 'object') return null;
+
     const toPt = (arr) => {
       if (!Array.isArray(arr) || arr.length < 2) return null;
-      const y = Number(arr[0]), x = Number(arr[1]);
+      let y = Number(arr[0]), x = Number(arr[1]);
       if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-      return { x: Math.max(0, Math.min(W, (x / 1000) * W)), y: Math.max(0, Math.min(H, (y / 1000) * H)) };
+      // Support both 0..1000 and 0..1 normalized scales safely
+      if (x <= 1 && y <= 1 && (x > 0 || y > 0)) { x *= 1000; y *= 1000; }
+      return {
+        x: Math.max(0, Math.min(W, (x / 1000) * W)),
+        y: Math.max(0, Math.min(H, (y / 1000) * H))
+      };
     };
 
-    let quad = null;
+    // 1. Always compute Gemini's native high-accuracy box_2d first!
+    let boxQuad = null;
+    if (Array.isArray(item.box_2d) && item.box_2d.length === 4) {
+      let [ymin, xmin, ymax, xmax] = item.box_2d.map(Number);
+      if ([ymin, xmin, ymax, xmax].every(Number.isFinite)) {
+        if (xmax <= 1 && ymax <= 1) { ymin *= 1000; xmin *= 1000; ymax *= 1000; xmax *= 1000; }
+        if (xmax > xmin + 30 && ymax > ymin + 30) {
+          boxQuad = [
+            { x: Math.max(0, (xmin / 1000) * W), y: Math.max(0, (ymin / 1000) * H) },
+            { x: Math.min(W, (xmax / 1000) * W), y: Math.max(0, (ymin / 1000) * H) },
+            { x: Math.min(W, (xmax / 1000) * W), y: Math.min(H, (ymax / 1000) * H) },
+            { x: Math.max(0, (xmin / 1000) * W), y: Math.min(H, (ymax / 1000) * H) }
+          ];
+        }
+      }
+    }
+
+    // 2. Check perspective corners (tl, tr, br, bl) and verify consistency with box_2d
+    let cornerQuad = null;
     const pts = [toPt(item.tl), toPt(item.tr), toPt(item.br), toPt(item.bl)];
     if (pts.every(Boolean)) {
       const ordered = orderQuad(pts);
       const area = polyArea(ordered);
-      if (area >= W * H * 0.04 && area <= W * H * 0.998) quad = ordered;
-    }
-
-    if (!quad && Array.isArray(item.box_2d) && item.box_2d.length === 4) {
-      const [ymin, xmin, ymax, xmax] = item.box_2d.map(Number);
-      if ([ymin, xmin, ymax, xmax].every(Number.isFinite) && xmax > xmin + 30 && ymax > ymin + 30) {
-        quad = [
-          { x: (xmin / 1000) * W, y: (ymin / 1000) * H },
-          { x: (xmax / 1000) * W, y: (ymin / 1000) * H },
-          { x: (xmax / 1000) * W, y: (ymax / 1000) * H },
-          { x: (xmin / 1000) * W, y: (ymax / 1000) * H }
-        ];
+      if (area >= W * H * 0.04 && area <= W * H * 0.998) {
+        if (!boxQuad) {
+          cornerQuad = ordered;
+        } else {
+          const boxArea = polyArea(boxQuad);
+          if (area >= boxArea * 0.72 && area <= boxArea * 1.18) {
+            cornerQuad = ordered;
+          }
+        }
       }
     }
+
+    const quad = cornerQuad || boxQuad;
     if (!quad) return null;
 
     const rawSide = String(item.side || '').toLowerCase();
     const side = rawSide === 'front' ? 'front' : (rawSide === 'back' ? 'back' : 'unknown');
+
     return {
       corners: quad,
       side,
-      rotation: normalizeRotation(item.rotation)
+      rotation: resolveRotationFromItem(item)
     };
   }
 
-  // Exact mathematical clockwise rotation of both Image & its 4 Corners
   function rotateImgAndCorners(img, corners, degCW) {
     const deg = normalizeRotation(degCW);
     if (!deg) return Promise.resolve({ img, corners });
@@ -167,7 +201,7 @@
       corners.map((p) => {
         if (deg === 90) return { x: H - p.y, y: p.x };
         if (deg === 180) return { x: W - p.x, y: H - p.y };
-        return { x: p.y, y: W - p.x }; // 270 CW
+        return { x: p.y, y: W - p.x };
       })
     );
 
@@ -185,12 +219,12 @@
     });
   }
 
-  // Pure Gemini AI Multi-Card Detector (returns 1 or 2 cards with exact side + rotation + tight corners)
   async function aiCropDetectMulti(img, mode = 'card', allowMulti = true) {
+    let failReason = '';
     try {
-      const base64 = imgToTinyBase64(img, 448);
+      const base64 = imgToTinyBase64(img, 640);
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 10000);
+      const timer = setTimeout(() => controller.abort(), 15000);
 
       const res = await fetch('/api/auto-crop', {
         method: 'POST',
@@ -204,16 +238,11 @@
       });
       clearTimeout(timer);
 
-      if (res.status === 404) {
-        return {
-          cards: [{ corners: getDefaultCorners(img, 0.01), side: 'unknown', rotation: 0, source: 'full' }],
-          errorMsg: 'Update root worker.js for AI Auto-Crop'
-        };
-      }
-
       const data = await res.json().catch(() => null);
-      if (data && data.ok && data.found) {
-        const rawList = Array.isArray(data.cards) && data.cards.length ? data.cards : [data];
+      if (!res.ok) {
+        failReason = data?.error || `HTTP ${res.status}`;
+      } else if (data && data.ok) {
+        const rawList = Array.isArray(data.cards) && data.cards.length ? data.cards : (data.box_2d || data.tl ? [data] : []);
         const parsed = [];
         for (const item of rawList.slice(0, allowMulti ? 2 : 1)) {
           const c = parseSingleCardItem(item, img.width, img.height);
@@ -224,13 +253,17 @@
           }
         }
         if (parsed.length) return { cards: parsed };
+        failReason = 'Gemini could not locate card borders';
+      } else {
+        failReason = data?.error || 'AI returned empty result';
       }
     } catch (err) {
-      console.warn('Gemini AI auto-crop fallback:', err?.message || err);
+      failReason = err?.name === 'AbortError' ? 'AI timeout — slow network' : (err?.message || 'Network error');
     }
 
     return {
-      cards: [{ corners: getDefaultCorners(img, 0.01), side: 'unknown', rotation: 0, source: 'full' }]
+      cards: [{ corners: getDefaultCorners(img, 0.01), side: 'unknown', rotation: 0, source: 'full' }],
+      errorMsg: `⚠️ AI Crop: ${failReason}`
     };
   }
 
@@ -239,11 +272,10 @@
     return { ...res.cards[0], errorMsg: res.errorMsg };
   }
 
-  // Crop Modal "Auto" button -> Gemini AI tight crop + auto-upright rotation!
   window.runAutoDetect = async function () {
     if (!state.cropImg) return;
     try {
-      setProgress(true, '✨ Gemini AI locking corners & rotation...', 55);
+      setProgress(true, '✨ Gemini 3.8 AI locking corners & rotation...', 55);
       const mode = state.cropTarget?.mode === 'multi' ? 'document' : 'card';
       const det = await aiCropDetect(state.cropImg, mode);
       if (det.rotation && det.source === 'gemini') {
@@ -257,7 +289,7 @@
       zoomToCropBox();
       showToast(
         det.source === 'gemini'
-          ? (det.rotation ? `✨ AI auto-rotated ${det.rotation}° & locked!` : '✨ Gemini AI corners locked!')
+          ? (det.rotation ? `✨ AI rotated ${det.rotation}° & locked!` : '✨ Gemini AI corners locked!')
           : (det.errorMsg || 'Full frame set')
       );
     } catch (err) {
