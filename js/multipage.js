@@ -155,8 +155,7 @@ async function handleMultiFiles(files, inputEl = null) {
     renderMultiGrid();
   }
 }
-window.handleMultiFiles = (files) => handleMultiFiles(files, null);
-
+window.handleMultiFiles = handleMultiFiles;
 async function setMultiFilter(mode, btn) {
   state.multiFilter = mode;
   document.querySelectorAll('[data-mfilter]').forEach(b => b.classList.remove('active'));
