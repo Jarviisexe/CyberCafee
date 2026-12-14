@@ -1,7 +1,7 @@
 (function () {
   const WA_NUMBER = '919984769037';
   const GMAIL_TO = 'rahulrock1820@gmail.com';
-  const SUPPORT_MSG = "Hii ! I'm the user of your portal !";
+  const SUPPORT_MSG = "Hii ! i'm the user of your portal !";
   const EMAIL_SUBJECT = 'DocStudio Pro Support';
 
   const isMobileDevice = () => /android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent || '');
