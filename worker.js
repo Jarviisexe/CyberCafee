@@ -7,7 +7,7 @@ const TOOL_DECLARATIONS = [
       properties: {
         tab: {
           type: "STRING",
-          enum: ["homeTab", "cardPrintTab", "aadhaarTab", "passportTab", "multiTab", "resizeTab", "ageTab", "ocrTab", "pdfSplitTab", "vacancyTab", "adminTab"]
+          enum: ["homeTab", "cardPrintTab", "aadhaarTab", "passportTab", "photoExtractTab", "multiTab", "resizeTab", "ageTab", "ocrTab", "pdfSplitTab", "vacancyTab", "adminTab"]
         }
       },
       required: ["tab"]
@@ -178,6 +178,11 @@ async function ensureSchema(db) {
     db.prepare(`CREATE TABLE IF NOT EXISTS settings (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS user_pins (
+      user_id INTEGER PRIMARY KEY,
+      pins_json TEXT NOT NULL,
+      updated_at TEXT NOT NULL
     )`)
   ]);
 
@@ -349,49 +354,20 @@ async function callGeminiAgent(apiKey, contents, appContext) {
   return { ok: false, error: lastError };
 }
 
-// MAX-PRECISION SPATIAL VISION AUTO-CROP (Pure Tight Boundary + Lamination Exclusion, NO Rotation)
-async function callGeminiAutoCrop(apiKey, image, mode = "card", allowMulti = true, isRefinePass = false) {
+async function callGeminiExtractFaceBox(apiKey, image) {
   const models = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"];
-  let lastError = "Auto-crop failed";
+  let lastError = "Portrait detection failed";
 
-  const multiRule =
-    mode === "card" && allowMulti && !isRefinePass
-      ? `If the photo contains TWO separate ID cards (e.g., both Front and Back placed side-by-side or stacked), return BOTH as 2 separate items inside "cards". Otherwise return 1 item.`
-      : `Return ONLY the single main printed card or paper document as 1 item inside "cards".`;
-
-  const refineNote = isRefinePass
-    ? `This is a zoomed-in close-up of the card. Pinpoint its 4 exact physical printed paper/PVC corners with sub-millimeter precision!`
-    : `Find the exact printed card(s) or paper document inside the photo.`;
-
-  const prompt = `You are a precision document boundary detector (CamScanner Pro level).
-${refineNote}
-
-CRITICAL BOUNDARY RULES:
-- Lock TIGHTLY onto the exact opaque printed paper/PVC card edges ONLY.
-- COMPLETELY EXCLUDE: bedsheets, floral/patterned fabric, wooden/dark tables, hands, fingers, shadows, dark outer margins, and ANY transparent/clear plastic lamination rim extending beyond the white printed card!
-- Do NOT cut off any printed text, face photo, QR code, or headers inside the card.
-- Do NOT rotate coordinates — report coordinates directly as seen in the image.
-
-Return ONLY a valid JSON object matching this exact schema:
+  const prompt = `Locate the rectangular ID portrait photograph of the person printed on this Aadhaar card, PAN card, Voter ID, Marksheet, or document (even if it is a faded or B&W photocopy).
+Return ONLY valid JSON:
 {
   "found": true,
-  "cards": [
-    {
-      "side": "front",
-      "box_2d": [120, 100, 880, 900],
-      "tl": [120, 100],
-      "tr": [120, 900],
-      "br": [880, 900],
-      "bl": [880, 100]
-    }
-  ]
+  "top_edge": "top",
+  "box_2d": [ymin, xmin, ymax, xmax]
 }
-
-Field specs:
-1. ${multiRule}
-2. "box_2d": [ymin, xmin, ymax, xmax] normalized 0 to 1000 integers tightly enclosing ONLY the printed card.
-3. "tl", "tr", "br", "bl": exact 4 outer corners [y, x] (normalized 0 to 1000 integers) of the printed card itself (follow perspective tilt accurately if tilted).
-4. "side": "front" (shows face photo, Name, DOB, Government of India header), "back" (shows Address / पता, Care-of, large QR code, helpline 1947 / uidai.gov.in), or "unknown".`;
+Rules:
+1. "box_2d": [ymin, xmin, ymax, xmax] normalized 0..1000 integers tightly bounding ONLY the person's printed portrait photo rectangle (head + shoulders inside the photo frame, exclude surrounding card text, headers, QR codes, and borders).
+2. "top_edge": which side of the image the TOP of the person's head is pointing toward ("top", "left", "bottom", or "right").`;
 
   for (const model of models) {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
@@ -406,30 +382,25 @@ Field specs:
             { text: prompt }
           ]
         }],
-        generationConfig: {
-          responseMimeType: "application/json"
-        }
+        generationConfig: { responseMimeType: "application/json" }
       })
     });
 
     const data = await res.json().catch(() => ({}));
     if (res.ok && data?.candidates?.[0]?.content?.parts) {
       const raw = data.candidates[0].content.parts.map((p) => p.text || "").join("").trim();
-      const cleaned = raw.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
-      const jsonMatch = cleaned.match(/[\{\[][\s\S]*[\}\]]/);
+      const m = raw.match(/\{[\s\S]*\}/);
       try {
-        const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : cleaned);
-        if (Array.isArray(parsed)) {
-          return { ok: true, found: parsed.length > 0, cards: parsed, model };
+        const parsed = JSON.parse(m ? m[0] : raw);
+        if (parsed && Array.isArray(parsed.box_2d) && parsed.box_2d.length === 4) {
+          return { ok: true, ...parsed, model };
         }
-        return { ok: true, ...parsed, model };
       } catch {
         lastError = `Invalid JSON (${model})`;
       }
     } else {
       lastError = `${model}: ${data?.error?.message || `HTTP ${res.status}`}`;
     }
-
     if (![404, 429, 500, 503].includes(res.status)) break;
   }
   return { ok: false, error: lastError };
@@ -635,6 +606,31 @@ export default {
           return Response.json({ live, pinned, portals });
         }
 
+        // ---- CLOUD SYNCED USER PINNED TOOLS ----
+        if (path === "/api/user/pins") {
+          const auth = await getAuthContext(request, env);
+          if (!auth.user || !env.DB) return Response.json({ pins: [] });
+          await ensureSchema(env.DB);
+
+          if (request.method === "GET") {
+            const row = await env.DB.prepare("SELECT pins_json FROM user_pins WHERE user_id = ?").bind(auth.user.id).first();
+            let pins = [];
+            try { pins = row?.pins_json ? JSON.parse(row.pins_json) : []; } catch {}
+            return Response.json({ pins: Array.isArray(pins) ? pins : [] });
+          }
+
+          if (request.method === "POST") {
+            const body = await request.json().catch(() => ({}));
+            const pins = Array.isArray(body.pins)
+              ? body.pins.filter((x) => typeof x === "string").slice(0, 20)
+              : [];
+            await env.DB.prepare(
+              "INSERT OR REPLACE INTO user_pins (user_id, pins_json, updated_at) VALUES (?, ?, ?)"
+            ).bind(auth.user.id, JSON.stringify(pins), new Date().toISOString()).run();
+            return Response.json({ ok: true, pins });
+          }
+        }
+
         if (path === "/api/auth/register" && request.method === "POST") {
           if (!env.DB) return Response.json({ error: "Database is not configured." }, { status: 500 });
           await ensureSchema(env.DB);
@@ -783,6 +779,11 @@ export default {
               await env.DB.prepare("UPDATE users SET role = 'admin' WHERE id = ?").bind(targetId).run();
             } else if (body.action === "delete") {
               await env.DB.prepare("DELETE FROM users WHERE id = ?").bind(targetId).run();
+            } else if (body.action === "reset_password") {
+              const np = (body.newPassword || "").toString().trim();
+              if (np.length < 4) return Response.json({ error: "Password must be min 4 characters." }, { status: 400 });
+              const newHash = await hashPassword(np);
+              await env.DB.prepare("UPDATE users SET password_hash = ? WHERE id = ?").bind(newHash, targetId).run();
             }
             return Response.json({ ok: true });
           }
@@ -830,7 +831,7 @@ export default {
           }
         }
 
-        if (path === "/api/ocr" || path === "/api/chat" || path === "/api/image-edit" || path === "/api/auto-crop") {
+        if (path === "/api/ocr" || path === "/api/chat" || path === "/api/image-edit" || path === "/api/extract-face-box") {
           if (request.method !== "POST") return Response.json({ error: "Method not allowed." }, { status: 405 });
           const auth = await getAuthContext(request, env);
           if (await isLoginRequired(env.DB) && !auth.user) {
@@ -840,19 +841,11 @@ export default {
 
           const body = await request.json();
 
-          if (path === "/api/auto-crop") {
+          if (path === "/api/extract-face-box") {
             if (!body.image?.data) return Response.json({ ok: false, error: "Image required." }, { status: 400 });
-            const cropRes = await callGeminiAutoCrop(
-              env.GEMINI_API_KEY,
-              body.image,
-              body.mode || "card",
-              body.allowMulti !== false,
-              Boolean(body.isRefinePass)
-            );
-            if (cropRes.ok && !body.isRefinePass) {
-              await logUsage(env.DB, auth.user, "autocrop", "detect", 0, cropRes.model || "");
-            }
-            return Response.json(cropRes, { status: cropRes.ok ? 200 : 502 });
+            const faceRes = await callGeminiExtractFaceBox(env.GEMINI_API_KEY, body.image);
+            if (faceRes.ok) await logUsage(env.DB, auth.user, "photoextract", "gemini_deep", 1, faceRes.model || "");
+            return Response.json(faceRes, { status: faceRes.ok ? 200 : 502 });
           }
 
           if (path === "/api/ocr") {
