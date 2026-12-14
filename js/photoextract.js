@@ -1,8 +1,4 @@
 (function () {
-  const MEDIAPIPE_WASM = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm';
-  const MEDIAPIPE_ESM = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm';
-  const BLAZEFACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite';
-
   const pxState = {
     sourceCanvas: null,
     bgRemovedCanvas: null,
@@ -16,8 +12,6 @@
     bgMode: 'original',
     brightness: 100,
     sharpness: 100,
-    detector: null,
-    detectorPromise: null,
     removeBgFn: null
   };
 
@@ -31,23 +25,14 @@
     });
   }
 
-  function uiToast(msg) {
-    window.showToast?.(msg);
-  }
-
-  function uiProgress(open, text = '', pct = 0) {
-    window.setProgress?.(open, text, pct);
-  }
+  function uiToast(msg) { window.showToast?.(msg); }
+  function uiProgress(open, text = '', pct = 0) { window.setProgress?.(open, text, pct); }
 
   function setStatusPill(text, color = '#38bdf8') {
     const el = document.getElementById('pxStatusBadge');
-    if (el) {
-      el.textContent = text;
-      el.style.color = color;
-    }
+    if (el) { el.textContent = text; el.style.color = color; }
   }
 
-  // Inject clean Preview Zoom Buttons (− | 100% | + | ↺ Reset) directly below #pxPreviewCanvas
   function ensurePreviewZoomBar() {
     let bar = document.getElementById('pxPreviewZoomBar');
     if (bar) return bar;
@@ -76,38 +61,10 @@
     `;
 
     canvas.insertAdjacentElement('afterend', bar);
-
     document.getElementById('pxBtnZoomOut')?.addEventListener('click', () => window.pxZoomBy(-0.12));
     document.getElementById('pxBtnZoomIn')?.addEventListener('click', () => window.pxZoomBy(0.12));
     document.getElementById('pxBtnZoomReset')?.addEventListener('click', () => window.pxResetZoomPan());
-
     return bar;
-  }
-
-  // ---------------- MEDIAPIPE BLAZEFACE LAZY LOADER (~220 KB, 0.05s) ----------------
-  async function ensureFaceDetector() {
-    if (pxState.detector) return pxState.detector;
-    if (pxState.detectorPromise) return pxState.detectorPromise;
-
-    pxState.detectorPromise = (async () => {
-      try {
-        const vision = await import(MEDIAPIPE_ESM);
-        const { FaceDetector, FilesetResolver } = vision;
-        const fileset = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM);
-        pxState.detector = await FaceDetector.createFromOptions(fileset, {
-          baseOptions: { modelAssetPath: BLAZEFACE_MODEL },
-          runningMode: 'IMAGE',
-          minDetectionConfidence: 0.35
-        });
-        return pxState.detector;
-      } catch (err) {
-        pxState.detectorPromise = null;
-        console.warn('MediaPipe FaceDetector load fallback:', err);
-        return null;
-      }
-    })();
-
-    return pxState.detectorPromise;
   }
 
   function rotateCanvasCW(src, degCW) {
@@ -117,6 +74,8 @@
     out.width = deg === 90 || deg === 270 ? src.height : src.width;
     out.height = deg === 90 || deg === 270 ? src.width : src.height;
     const ctx = out.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, out.width, out.height);
     ctx.translate(out.width / 2, out.height / 2);
     ctx.rotate((deg * Math.PI) / 180);
     ctx.drawImage(src, -src.width / 2, -src.height / 2);
@@ -131,7 +90,7 @@
 
     while (!pdfDoc) {
       try {
-        uiProgress(true, 'Opening PDF...', 30);
+        uiProgress(true, 'Opening PDF...', 25);
         const params = { data: rawBuf.slice(0) };
         if (password) params.password = password;
         pdfDoc = await window.pdfjsLib.getDocument(params).promise;
@@ -140,7 +99,7 @@
           uiProgress(false);
           const msg = err.code === 2
             ? 'Wrong password! Try again (e-Aadhaar tip: FIRST 4 CAPS + YEAR e.g. AYUS2002):'
-            : 'This PDF is password protected. Enter password (e-Aadhaar tip: FIRST 4 CAPS + YEAR):';
+            : 'Password protected PDF. Enter password (e-Aadhaar tip: FIRST 4 CAPS + YEAR):';
           const entered = prompt(msg);
           if (entered === null) return null;
           password = entered.trim();
@@ -150,15 +109,15 @@
       }
     }
 
-    uiProgress(true, 'Rendering PDF at 300 DPI...', 55);
+    uiProgress(true, 'Rendering PDF at HD DPI...', 45);
     const page = await pdfDoc.getPage(1);
     const vp1 = page.getViewport({ scale: 1 });
-    const scale = Math.min(3.5, Math.max(2.2, 2400 / Math.max(vp1.width, vp1.height)));
+    const scale = Math.min(3.2, Math.max(2.0, 2200 / Math.max(vp1.width, vp1.height)));
     const vp = page.getViewport({ scale });
 
     const c = document.createElement('canvas');
-    c.width = Math.round(vp.width);
-    c.height = Math.round(vp.height);
+    c.width = Math.max(100, Math.round(vp.width));
+    c.height = Math.max(100, Math.round(vp.height));
     const ctx = c.getContext('2d');
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, c.width, c.height);
@@ -174,11 +133,11 @@
       r.readAsDataURL(file);
     });
     const img = await loadImageFromSrc(dataUrl);
-    const maxDim = 2200;
+    const maxDim = 2000;
     const sc = Math.min(1, maxDim / Math.max(img.width, img.height));
     const c = document.createElement('canvas');
-    c.width = Math.round(img.width * sc);
-    c.height = Math.round(img.height * sc);
+    c.width = Math.max(64, Math.round(img.width * sc));
+    c.height = Math.max(64, Math.round(img.height * sc));
     const ctx = c.getContext('2d');
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, c.width, c.height);
@@ -186,107 +145,124 @@
     return c;
   }
 
-  async function detectWithMediaPipe(srcCanvas) {
-    const detector = await ensureFaceDetector();
-    if (!detector) return null;
-
-    const angles = [0, 90, 270, 180];
-    for (const rot of angles) {
-      const testC = rot === 0 ? srcCanvas : rotateCanvasCW(srcCanvas, rot);
-      const res = detector.detect(testC);
-      const dets = res?.detections || [];
-      if (dets.length) {
-        dets.sort((a, b) => {
-          const sa = (a.categories?.[0]?.score || 0) * (a.boundingBox.width * a.boundingBox.height);
-          const sb = (b.categories?.[0]?.score || 0) * (b.boundingBox.width * b.boundingBox.height);
-          return sb - sa;
-        });
-        const best = dets[0];
-        const bb = best.boundingBox;
-        const kps = best.keypoints || [];
-
-        let fineTiltDeg = 0;
-        if (kps.length >= 2) {
-          const p0 = { x: kps[0].x * testC.width, y: kps[0].y * testC.height };
-          const p1 = { x: kps[1].x * testC.width, y: kps[1].y * testC.height };
-          const leftEye = p0.x < p1.x ? p0 : p1;
-          const rightEye = p0.x < p1.x ? p1 : p0;
-          const deg = (Math.atan2(rightEye.y - leftEye.y, rightEye.x - leftEye.x) * 180) / Math.PI;
-          if (Math.abs(deg) <= 22) fineTiltDeg = -deg;
-        }
-
-        const cx = bb.originX + bb.width * 0.5;
-        const cy = bb.originY + bb.height * 0.54;
-        const targetW = Math.max(bb.width * 1.62, bb.height * 1.32);
-        const targetH = targetW * 1.25;
-
-        return {
-          sourceCanvas: testC,
-          rotatedBy: rot,
-          cropBox: { cx, cy, halfW: targetW / 2, halfH: targetH / 2 },
-          angleDeg: Math.round(fineTiltDeg * 10) / 10,
-          engine: 'mediapipe'
-        };
-      }
+  // Optional 1ms native hardware FaceDetector (Android Chrome / Desktop Chrome fallback if offline)
+  async function detectWithNativeFaceApi(srcCanvas) {
+    if (typeof window.FaceDetector !== 'function') return null;
+    try {
+      const fd = new window.FaceDetector({ fastMode: true, maxDetectedFaces: 3 });
+      const faces = await fd.detect(srcCanvas);
+      if (!faces || !faces.length) return null;
+      faces.sort((a, b) => (b.boundingBox.width * b.boundingBox.height) - (a.boundingBox.width * a.boundingBox.height));
+      const bb = faces[0].boundingBox;
+      if (!bb || bb.width < 16 || bb.height < 16) return null;
+      const cx = bb.x + bb.width * 0.5;
+      const cy = bb.y + bb.height * 0.54;
+      const targetW = Math.max(bb.width * 1.65, bb.height * 1.32);
+      return {
+        sourceCanvas: srcCanvas,
+        cropBox: { cx, cy, halfW: targetW / 2, halfH: (targetW * 1.25) / 2 },
+        angleDeg: 0,
+        engine: 'native'
+      };
+    } catch {
+      return null;
     }
-    return null;
   }
 
-  async function detectWithGeminiDeep(srcCanvas) {
-    const sc = Math.min(1, 900 / Math.max(srcCanvas.width, srcCanvas.height));
+  // Fast & Ultra-Accurate Portrait Box Extractor (~0.7s via gemini-3.5-flash-lite + strict validation)
+  async function detectWithFastGemini(srcCanvas) {
+    const sc = Math.min(1, 560 / Math.max(srcCanvas.width, srcCanvas.height));
     const tiny = document.createElement('canvas');
     tiny.width = Math.max(64, Math.round(srcCanvas.width * sc));
     tiny.height = Math.max(64, Math.round(srcCanvas.height * sc));
-    tiny.getContext('2d').drawImage(srcCanvas, 0, 0, tiny.width, tiny.height);
-    const b64 = tiny.toDataURL('image/jpeg', 0.84).split(',')[1];
+    const tctx = tiny.getContext('2d');
+    tctx.fillStyle = '#ffffff';
+    tctx.fillRect(0, 0, tiny.width, tiny.height);
+    tctx.drawImage(srcCanvas, 0, 0, tiny.width, tiny.height);
+    const b64 = tiny.toDataURL('image/jpeg', 0.78).split(',')[1];
     tiny.width = 0; tiny.height = 0;
 
-    const res = await fetch('/api/extract-face-box', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ image: { mimeType: 'image/jpeg', data: b64 } })
-    });
-    const data = await res.json().catch(() => null);
-    if (!res.ok || !data?.ok || !Array.isArray(data.box_2d) || data.box_2d.length !== 4) {
-      throw new Error(data?.error || 'Gemini could not locate portrait photo');
-    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 9500);
 
-    const edge = String(data.top_edge || 'top').toLowerCase();
-    const rotDeg = edge === 'left' ? 90 : edge === 'bottom' ? 180 : edge === 'right' ? 270 : 0;
+    try {
+      const res = await fetch('/api/extract-face-box', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({ image: { mimeType: 'image/jpeg', data: b64 } })
+      });
+      clearTimeout(timer);
 
-    const [ymin, xmin, ymax, xmax] = data.box_2d.map(Number);
-    let W = srcCanvas.width, H = srcCanvas.height;
-    let x1 = (xmin / 1000) * W, y1 = (ymin / 1000) * H;
-    let x2 = (xmax / 1000) * W, y2 = (ymax / 1000) * H;
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok || !Array.isArray(data.box_2d) || data.box_2d.length !== 4) {
+        throw new Error(data?.error || `HTTP ${res.status}`);
+      }
 
-    let finalCanvas = srcCanvas;
-    if (rotDeg) {
-      finalCanvas = rotateCanvasCW(srcCanvas, rotDeg);
-      const rotPt = (x, y) => {
-        if (rotDeg === 90) return { x: H - y, y: x };
-        if (rotDeg === 180) return { x: W - x, y: H - y };
-        return { x: y, y: W - x };
+      let [ymin, xmin, ymax, xmax] = data.box_2d.map(Number);
+      if (![ymin, xmin, ymax, xmax].every(Number.isFinite)) {
+        throw new Error('Invalid box coordinates');
+      }
+      // Handle 0..1 normalized floats safely (prevents black tiny-corner zoom!)
+      if (xmax <= 1.05 && ymax <= 1.05 && xmax > 0 && ymax > 0) {
+        ymin *= 1000; xmin *= 1000; ymax *= 1000; xmax *= 1000;
+      }
+      if (ymin > ymax) [ymin, ymax] = [ymax, ymin];
+      if (xmin > xmax) [xmin, xmax] = [xmax, xmin];
+
+      ymin = Math.max(0, Math.min(990, ymin));
+      xmin = Math.max(0, Math.min(990, xmin));
+      ymax = Math.max(ymin + 20, Math.min(1000, ymax));
+      xmax = Math.max(xmin + 20, Math.min(1000, xmax));
+
+      const edge = String(data.top_edge || 'top').toLowerCase();
+      const rotDeg = edge === 'left' ? 90 : edge === 'bottom' ? 180 : edge === 'right' ? 270 : 0;
+
+      const W = srcCanvas.width, H = srcCanvas.height;
+      let x1 = (xmin / 1000) * W, y1 = (ymin / 1000) * H;
+      let x2 = (xmax / 1000) * W, y2 = (ymax / 1000) * H;
+
+      let finalCanvas = srcCanvas;
+      if (rotDeg) {
+        finalCanvas = rotateCanvasCW(srcCanvas, rotDeg);
+        const rotPt = (x, y) => {
+          if (rotDeg === 90) return { x: H - y, y: x };
+          if (rotDeg === 180) return { x: W - x, y: H - y };
+          return { x: y, y: W - x };
+        };
+        const pts = [rotPt(x1, y1), rotPt(x2, y1), rotPt(x2, y2), rotPt(x1, y2)];
+        x1 = Math.min(...pts.map((p) => p.x));
+        x2 = Math.max(...pts.map((p) => p.x));
+        y1 = Math.min(...pts.map((p) => p.y));
+        y2 = Math.max(...pts.map((p) => p.y));
+      }
+
+      const fW = finalCanvas.width, fH = finalCanvas.height;
+      x1 = Math.max(0, Math.min(fW - 20, x1));
+      y1 = Math.max(0, Math.min(fH - 20, y1));
+      x2 = Math.max(x1 + 20, Math.min(fW, x2));
+      y2 = Math.max(y1 + 20, Math.min(fH, y2));
+
+      const bw = x2 - x1;
+      const bh = y2 - y1;
+      if (bw < 24 || bh < 24) throw new Error('Detected portrait box too small');
+
+      // Fit cleanly inside exact 4:5 (1.2" x 1.5") passport frame with small natural margin
+      let halfW = (bw * 1.04) / 2;
+      let halfH = (bh * 1.04) / 2;
+      if (halfH / halfW > 1.25) halfW = halfH / 1.25;
+      else halfH = halfW * 1.25;
+
+      return {
+        sourceCanvas: finalCanvas,
+        cropBox: { cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, halfW, halfH },
+        angleDeg: 0,
+        engine: 'gemini'
       };
-      const pts = [rotPt(x1, y1), rotPt(x2, y1), rotPt(x2, y2), rotPt(x1, y2)];
-      x1 = Math.min(...pts.map((p) => p.x));
-      x2 = Math.max(...pts.map((p) => p.x));
-      y1 = Math.min(...pts.map((p) => p.y));
-      y2 = Math.max(...pts.map((p) => p.y));
+    } catch (err) {
+      clearTimeout(timer);
+      throw err;
     }
-
-    const bw = Math.max(40, x2 - x1);
-    const bh = Math.max(40, y2 - y1);
-    let halfW = bw / 2, halfH = bh / 2;
-    if (halfH / halfW > 1.25) halfW = halfH / 1.25;
-    else halfH = halfW * 1.25;
-
-    return {
-      sourceCanvas: finalCanvas,
-      rotatedBy: rotDeg,
-      cropBox: { cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, halfW, halfH },
-      angleDeg: 0,
-      engine: 'gemini'
-    };
   }
 
   function applyStudioEnhancement(canvas, filterMode, brightPct, sharpPct) {
@@ -360,7 +336,6 @@
         }
       }
     }
-
     ctx.putImageData(imgData, 0, 0);
   }
 
@@ -384,17 +359,20 @@
       return out;
     }
 
-    if (!pxState.sourceCanvas || !pxState.cropBox) return out;
+    if (!pxState.sourceCanvas || !pxState.cropBox || !pxState.sourceCanvas.width) return out;
 
     const { cx, cy, halfW } = pxState.cropBox;
-    const effHalfW = halfW / pxState.zoom;
-    const scale = outW / (effHalfW * 2);
+    const safeHalfW = Math.max(15, Number(halfW) || (pxState.sourceCanvas.width * 0.25));
+    const safeZoom = Math.max(0.5, Math.min(4.0, Number(pxState.zoom) || 1));
+    const safeCx = Number.isFinite(cx) ? cx : pxState.sourceCanvas.width / 2;
+    const safeCy = Number.isFinite(cy) ? cy : pxState.sourceCanvas.height / 2;
+    const scale = outW / ((safeHalfW / safeZoom) * 2);
 
     ctx.save();
     ctx.translate(outW / 2, outH / 2);
-    ctx.rotate((pxState.angleDeg * Math.PI) / 180);
+    ctx.rotate(((Number(pxState.angleDeg) || 0) * Math.PI) / 180);
     ctx.scale(scale, scale);
-    ctx.drawImage(pxState.sourceCanvas, -cx, -cy);
+    ctx.drawImage(pxState.sourceCanvas, -safeCx, -safeCy);
     ctx.restore();
 
     applyStudioEnhancement(out, pxState.filter, pxState.brightness, pxState.sharpness);
@@ -407,7 +385,7 @@
     const zoomBar = ensurePreviewZoomBar();
     if (!canvas) return;
 
-    if (!pxState.sourceCanvas) {
+    if (!pxState.sourceCanvas || !pxState.sourceCanvas.width) {
       canvas.style.display = 'none';
       if (empty) empty.style.display = 'flex';
       if (zoomBar) zoomBar.style.display = 'none';
@@ -428,7 +406,7 @@
   }
 
   function syncControlsUI() {
-    const loaded = Boolean(pxState.sourceCanvas);
+    const loaded = Boolean(pxState.sourceCanvas && pxState.sourceCanvas.width);
     ['pxDlJpgBtn', 'pxDlPngBtn', 'pxDl50kbBtn', 'pxSendPassportBtn', 'pxGeminiBtn', 'pxClearBtn'].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.disabled = !loaded;
@@ -438,10 +416,7 @@
     const zPrev = document.getElementById('pxPreviewZoomText');
     const aSl = document.getElementById('pxAngleSlider');
     const aVal = document.getElementById('pxAngleVal');
-    if (zSl) {
-      zSl.max = '4';
-      zSl.value = pxState.zoom.toFixed(2);
-    }
+    if (zSl) { zSl.max = '4'; zSl.value = pxState.zoom.toFixed(2); }
     const pctTxt = Math.round(pxState.zoom * 100) + '%';
     if (zVal) zVal.textContent = pctTxt;
     if (zPrev) zPrev.textContent = pctTxt;
@@ -464,58 +439,72 @@
     document.querySelectorAll('#pxBgGroup .pill-btn').forEach((b) => b.classList.toggle('active', b.dataset.pxbg === 'original'));
 
     try {
-      uiProgress(true, isPdf ? 'Reading PDF...' : 'Reading document photo...', 15);
+      uiProgress(true, isPdf ? 'Reading PDF...' : 'Loading document photo...', 18);
       let baseCanvas = isPdf ? await loadPdfToCanvas(file) : await loadImageToCanvas(file);
       if (inputEl) inputEl.value = '';
-      if (!baseCanvas) return;
+      if (!baseCanvas || !baseCanvas.width || !baseCanvas.height) {
+        throw new Error('Could not decode image');
+      }
 
+      // Optional Stage 1: Straighten tilted phone card photo via existing DocAligner AI (~80ms)
       const autoFlatten = document.getElementById('pxFlattenCheck')?.checked !== false;
       if (!isPdf && autoFlatten && typeof window.docAlignerDetect === 'function' && typeof window.warpPerspectiveAsync === 'function') {
-        uiProgress(true, '⚡ Straightening card with DocAligner AI...', 35);
-        const tmpImg = await loadImageFromSrc(baseCanvas.toDataURL('image/jpeg', 0.94));
-        const det = await window.docAlignerDetect(tmpImg, false);
-        if (det?.source === 'docaligner' && det.corners) {
-          baseCanvas = await window.warpPerspectiveAsync(tmpImg, det.corners);
-        }
+        uiProgress(true, '⚡ Straightening card...', 35);
+        try {
+          const tmpImg = await loadImageFromSrc(baseCanvas.toDataURL('image/jpeg', 0.94));
+          const det = await window.docAlignerDetect(tmpImg, false);
+          if (det?.source === 'docaligner' && det.corners) {
+            const warped = await window.warpPerspectiveAsync(tmpImg, det.corners);
+            if (warped && warped.width > 80 && warped.height > 80) baseCanvas = warped;
+          }
+        } catch {}
       }
 
       pxState.sourceCanvas = baseCanvas;
       pxState.zoom = 1;
       pxState.angleDeg = 0;
 
-      uiProgress(true, '🧠 Detecting face & straightening eyes...', 62);
-      let found = await detectWithMediaPipe(baseCanvas);
-
-      if (!found) {
-        uiProgress(true, '✨ Faded/Hard doc — running Gemini AI Deep Detect...', 78);
-        try { found = await detectWithGeminiDeep(baseCanvas); }
-        catch (err) { console.warn('Gemini backup:', err); }
+      // Show source thumbnail immediately
+      const srcPrev = document.getElementById('pxSourceThumb');
+      if (srcPrev) {
+        srcPrev.src = baseCanvas.toDataURL('image/jpeg', 0.72);
+        srcPrev.style.display = 'block';
       }
 
-      if (found) {
+      // Stage 2: Fast ~0.7s Gemini Flash-Lite Portrait Box Extraction (accurate on Aadhaar, PDF, PAN, Photocopy!)
+      uiProgress(true, '✨ Extracting portrait photo...', 65);
+      let found = null;
+      let errNote = '';
+      try {
+        found = await detectWithFastGemini(baseCanvas);
+      } catch (err) {
+        errNote = err?.name === 'AbortError' ? 'AI timeout' : (err?.message || 'AI error');
+        // Fast 1ms offline fallback using browser native FaceDetector if available
+        found = await detectWithNativeFaceApi(baseCanvas);
+      }
+
+      if (found && found.sourceCanvas && found.sourceCanvas.width > 40) {
         pxState.sourceCanvas = found.sourceCanvas;
         pxState.cropBox = { ...found.cropBox };
         pxState.initialCropBox = { ...found.cropBox };
         pxState.angleDeg = found.angleDeg || 0;
         pxState.initialAngle = found.angleDeg || 0;
-        setStatusPill(
-          found.engine === 'mediapipe' ? '⚡ Face & Eyes Auto-Aligned!' : '✨ Extracted by Gemini Deep AI!',
-          '#34d399'
-        );
-        uiToast(found.engine === 'mediapipe' ? '⚡ Portrait extracted & straightened!' : '✨ Portrait extracted by Gemini AI!');
+        if (srcPrev) srcPrev.src = pxState.sourceCanvas.toDataURL('image/jpeg', 0.72);
+        setStatusPill('✨ Portrait Extracted!', '#34d399');
+        uiToast('✨ Portrait extracted! Pinch or drag to fine-tune');
       } else {
-        const s = Math.min(baseCanvas.width, baseCanvas.height) * 0.35;
-        pxState.cropBox = { cx: baseCanvas.width / 2, cy: baseCanvas.height / 2, halfW: s * 0.8, halfH: s };
+        // Safe full-center framing (NEVER black!)
+        const halfW = Math.min(baseCanvas.width, baseCanvas.height * 0.8) * 0.36;
+        pxState.cropBox = {
+          cx: baseCanvas.width / 2,
+          cy: baseCanvas.height / 2,
+          halfW,
+          halfH: halfW * 1.25
+        };
         pxState.initialCropBox = { ...pxState.cropBox };
         pxState.initialAngle = 0;
-        setStatusPill('Manual Adjust Mode', '#fbbf24');
-        uiToast('Auto-detect missed — drag/zoom or click ✨ Gemini Deep Detect');
-      }
-
-      const srcPrev = document.getElementById('pxSourceThumb');
-      if (srcPrev) {
-        srcPrev.src = pxState.sourceCanvas.toDataURL('image/jpeg', 0.72);
-        srcPrev.style.display = 'block';
+        setStatusPill('Manual Framing', '#fbbf24');
+        uiToast(errNote ? `⚠️ ${errNote} — Drag/Zoom to frame photo` : 'Drag/Zoom to frame photo');
       }
 
       syncControlsUI();
@@ -552,8 +541,8 @@
   window.pxRunGeminiDeep = async () => {
     if (!pxState.sourceCanvas) return;
     try {
-      uiProgress(true, '✨ Gemini AI scanning document for portrait...', 55);
-      const found = await detectWithGeminiDeep(pxState.sourceCanvas);
+      uiProgress(true, '✨ AI re-detecting portrait...', 55);
+      const found = await detectWithFastGemini(pxState.sourceCanvas);
       pxState.sourceCanvas = found.sourceCanvas;
       pxState.cropBox = { ...found.cropBox };
       pxState.initialCropBox = { ...found.cropBox };
@@ -561,12 +550,14 @@
       pxState.initialAngle = 0;
       pxState.zoom = 1;
       pxState.bgRemovedCanvas = null;
-      setStatusPill('✨ Extracted by Gemini Deep AI!', '#34d399');
+      const srcPrev = document.getElementById('pxSourceThumb');
+      if (srcPrev) srcPrev.src = pxState.sourceCanvas.toDataURL('image/jpeg', 0.72);
+      setStatusPill('✨ Portrait Extracted!', '#34d399');
       syncControlsUI();
       renderPortraitPreview();
-      uiToast('✨ Gemini AI locked onto portrait!');
+      uiToast('✨ AI locked onto portrait!');
     } catch (err) {
-      uiToast('Gemini Deep Detect: ' + (err.message || 'Failed'));
+      uiToast('AI Detect: ' + (err.message || 'Failed'));
     } finally {
       uiProgress(false);
     }
@@ -578,9 +569,11 @@
     pxState.bgRemovedCanvas = null;
     pxState.angleDeg = 0;
     pxState.initialAngle = 0;
-    const s = Math.min(pxState.sourceCanvas.width, pxState.sourceCanvas.height) * 0.32;
-    pxState.cropBox = { cx: pxState.sourceCanvas.width / 2, cy: pxState.sourceCanvas.height / 2, halfW: s * 0.8, halfH: s };
+    const halfW = Math.min(pxState.sourceCanvas.width, pxState.sourceCanvas.height * 0.8) * 0.34;
+    pxState.cropBox = { cx: pxState.sourceCanvas.width / 2, cy: pxState.sourceCanvas.height / 2, halfW, halfH: halfW * 1.25 };
     pxState.initialCropBox = { ...pxState.cropBox };
+    const srcPrev = document.getElementById('pxSourceThumb');
+    if (srcPrev) srcPrev.src = pxState.sourceCanvas.toDataURL('image/jpeg', 0.72);
     syncControlsUI();
     renderPortraitPreview();
   };
@@ -748,7 +741,6 @@
     }
   };
 
-  // ---------------- 1-FINGER PAN + 2-FINGER PINCH ZOOM + MOUSE WHEEL ----------------
   function initPhotoExtractEvents() {
     const drop = document.getElementById('pxDropZone');
     const input = document.getElementById('pxFileInput');
@@ -855,14 +847,12 @@
     canvas.addEventListener('pointerup', onPointerEnd);
     canvas.addEventListener('pointercancel', onPointerEnd);
 
-    // PC Mouse Wheel Zoom on Preview
     canvas.addEventListener('wheel', (e) => {
       if (!pxState.sourceCanvas) return;
       e.preventDefault();
       window.pxZoomBy(e.deltaY < 0 ? 0.08 : -0.08);
     }, { passive: false });
 
-    // Ctrl+V Paste support when ID Photo Extractor tab is active
     window.addEventListener('paste', (e) => {
       if (!document.getElementById('photoExtractTab')?.classList.contains('active')) return;
       const items = (e.clipboardData || e.originalEvent?.clipboardData)?.items || [];
