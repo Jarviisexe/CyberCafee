@@ -487,8 +487,9 @@
 
       syncAuthUI();
 
+      // Instant Alert Notice popup (40ms instead of 350ms!)
       if (data.alertNotice && data.alertNotice.enabled && data.alertNotice.message) {
-        setTimeout(() => showSiteAlertPopup(data.alertNotice, false), 350);
+        setTimeout(() => showSiteAlertPopup(data.alertNotice, false), 40);
       }
     } catch {}
   }
@@ -604,6 +605,7 @@
               ${u.status === "active"
                 ? `<button class="mini-btn danger" onclick="admUserAction(${u.id}, 'block')">Block</button>`
                 : `<button class="mini-btn" onclick="admUserAction(${u.id}, 'unblock')">Unblock</button>`}
+              <button class="mini-btn" title="Set New Password" onclick="admResetPassword(${u.id}, '${String(u.name || "").replace(/'/g, "")}')">🔑 Reset</button>
               ${u.role !== "admin" ? `<button class="mini-btn" onclick="admUserAction(${u.id}, 'make_admin')">Admin</button>` : ""}
               <button class="mini-btn danger" onclick="admUserAction(${u.id}, 'delete')">✕</button>
             </div>
@@ -646,6 +648,23 @@
     const d = await res.json();
     if (!res.ok) alert(d.error || "Action failed.");
     loadAdminOverview();
+  };
+
+  window.admResetPassword = async (userId, userName) => {
+    const newPassword = prompt(`Enter new temporary password for ${userName} (min 4 characters):`);
+    if (newPassword === null) return;
+    if (newPassword.trim().length < 4) {
+      alert("Password must be at least 4 characters.");
+      return;
+    }
+    const res = await fetch("/api/admin/user-action", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId, action: "reset_password", newPassword: newPassword.trim() })
+    });
+    const d = await res.json();
+    if (!res.ok) return alert(d.error || "Reset failed.");
+    window.showToast?.(`🔑 Password reset for ${userName}!`);
   };
 
   window.admSaveSettings = async () => {
@@ -711,4 +730,60 @@
     await fetch(`/api/admin/links?id=${id}`, { method: "DELETE" });
     loadAdminOverview();
   };
+
+  // ---------------- BUILT-IN PWA INSTALL SUPPORT (FALLBACK IF js/pwa.js NOT LOADED) ----------------
+  if (!window.__docstudioPwaBound) {
+    window.__docstudioPwaBound = true;
+    let deferredPwaPrompt = null;
+    const isStandaloneApp = () =>
+      window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("/sw.js").catch(() => {});
+      });
+    }
+
+    function showNavInstallBtn() {
+      if (isStandaloneApp()) return null;
+      let btn = document.getElementById("navInstallBtn");
+      if (btn) { btn.style.display = "inline-flex"; return btn; }
+      const nav = document.querySelector(".top-nav");
+      if (!nav) return null;
+
+      btn = document.createElement("button");
+      btn.id = "navInstallBtn";
+      btn.type = "button";
+      btn.textContent = "📲 Install App";
+      btn.style.cssText = "display:inline-flex;align-items:center;gap:5px;padding:6px 13px;border-radius:999px;border:1px solid rgba(16,185,129,0.55);background:linear-gradient(135deg,rgba(5,150,105,0.28),rgba(16,185,129,0.22));color:#6ee7b7;font-size:0.78rem;font-weight:800;cursor:pointer;";
+      btn.addEventListener("click", async () => {
+        if (deferredPwaPrompt) {
+          deferredPwaPrompt.prompt();
+          const { outcome } = await deferredPwaPrompt.userChoice;
+          deferredPwaPrompt = null;
+          if (outcome === "accepted") btn.style.display = "none";
+        } else {
+          window.showToast?.("Chrome Menu (⋮) → Install App dabao!");
+        }
+      });
+
+      const pill = nav.querySelector(".nav-pill");
+      if (pill) nav.insertBefore(btn, pill);
+      else nav.appendChild(btn);
+      return btn;
+    }
+
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredPwaPrompt = e;
+      showNavInstallBtn();
+    });
+
+    window.addEventListener("appinstalled", () => {
+      deferredPwaPrompt = null;
+      const btn = document.getElementById("navInstallBtn");
+      if (btn) btn.style.display = "none";
+      window.showToast?.("✅ DocStudio Pro App Installed!");
+    });
+  }
 })();
