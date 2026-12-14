@@ -8,6 +8,7 @@
     "cardPrintTab",
     "aadhaarTab",
     "passportTab",
+    "photoExtractTab",
     "pdfEditorTab",
     "pdfSplitTab",
     "ocrTab",
@@ -19,6 +20,7 @@
     cardPrintTab: "Card Print (PDF)",
     aadhaarTab: "Aadhaar (A4)",
     passportTab: "Passport Photo Studio",
+    photoExtractTab: "ID Photo Extractor",
     pdfEditorTab: "PDF & JPG Text Editor",
     pdfSplitTab: "PDF Split & Merge Studio",
     ocrTab: "Gemini Smart OCR",
@@ -118,6 +120,7 @@
         pill.remove();
       }
     });
+    window.renderPinnedSection?.();
   }
 
   const origSwitchTab = window.switchTab;
@@ -155,6 +158,8 @@
   };
 
   document.addEventListener("click", (e) => {
+    if (e.target.closest(".bento-pin-btn")) return;
+
     const aiTrigger = e.target.closest("#aiFabBtn, #navAiBtn");
     if (aiTrigger && requireLogin && !currentUser) {
       e.preventDefault();
@@ -177,7 +182,6 @@
     }
   }, true);
 
-  // ---------------- BIG BUBBLE ALERT NOTICE POPUP ----------------
   function showSiteAlertPopup(alertObj, forcePreview = false) {
     if (!alertObj || (!forcePreview && !alertObj.enabled) || !alertObj.message) return;
 
@@ -223,7 +227,6 @@
     }
   };
 
-  // ---------------- TRACKING HELPER ----------------
   function trackFeatureUsage(feature, action, photos = 0, meta = "") {
     fetch("/api/track", {
       method: "POST",
@@ -285,7 +288,6 @@
     });
   }, 1500);
 
-  // ---------------- NAVBAR AUTH & ADMIN LOGIN ----------------
   function syncAuthUI() {
     const authBtn = document.getElementById("navAuthBtn");
     const adminBtn = document.getElementById("navAdminBtn");
@@ -447,6 +449,7 @@
       currentUser = data.user;
       if (currentUser.role === "admin") hasAdmin = true;
       syncAuthUI();
+      window.syncUserPinsFromCloud?.();
 
       const nextTab = authMode === "admin" ? "adminTab" : pendingTabAfterAuth;
       window.closeAuthModal();
@@ -486,8 +489,8 @@
       }
 
       syncAuthUI();
+      if (currentUser) window.syncUserPinsFromCloud?.();
 
-      // Instant Alert Notice popup (40ms instead of 350ms!)
       if (data.alertNotice && data.alertNotice.enabled && data.alertNotice.message) {
         setTimeout(() => showSiteAlertPopup(data.alertNotice, false), 40);
       }
@@ -731,7 +734,7 @@
     loadAdminOverview();
   };
 
-  // ---------------- BUILT-IN PWA INSTALL SUPPORT (FALLBACK IF js/pwa.js NOT LOADED) ----------------
+  // Built-in PWA Install support (safe if js/pwa.js isn't loaded)
   if (!window.__docstudioPwaBound) {
     window.__docstudioPwaBound = true;
     let deferredPwaPrompt = null;
