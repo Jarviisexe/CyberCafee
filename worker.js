@@ -354,20 +354,18 @@ async function callGeminiAgent(apiKey, contents, appContext) {
   return { ok: false, error: lastError };
 }
 
+// FAST & ACCURATE ID PORTRAIT EXTRACTOR (Flash-Lite first = ~0.6s!)
 async function callGeminiExtractFaceBox(apiKey, image) {
-  const models = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"];
+  const models = ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash"];
   let lastError = "Portrait detection failed";
 
-  const prompt = `Locate the rectangular ID portrait photograph of the person printed on this Aadhaar card, PAN card, Voter ID, Marksheet, or document (even if it is a faded or B&W photocopy).
+  const prompt = `Find the printed portrait photograph of the person on this Aadhaar card, PAN card, Voter ID, Marksheet, or document (works on PDFs, color photos, and B&W photocopies).
+If the person's photo appears twice (like on a full e-Aadhaar PDF page), choose the LARGER, clearer portrait photo.
 Return ONLY valid JSON:
-{
-  "found": true,
-  "top_edge": "top",
-  "box_2d": [ymin, xmin, ymax, xmax]
-}
+{"found":true,"top_edge":"top","box_2d":[ymin,xmin,ymax,xmax]}
 Rules:
-1. "box_2d": [ymin, xmin, ymax, xmax] normalized 0..1000 integers tightly bounding ONLY the person's printed portrait photo rectangle (head + shoulders inside the photo frame, exclude surrounding card text, headers, QR codes, and borders).
-2. "top_edge": which side of the image the TOP of the person's head is pointing toward ("top", "left", "bottom", or "right").`;
+- "box_2d": [ymin, xmin, ymax, xmax] integers in 0..1000 scale (y=0 top, y=1000 bottom, x=0 left, x=1000 right) tightly enclosing ONLY the person's printed portrait photo rectangle (head + shoulders inside photo border; exclude surrounding card text, headers, QR codes).
+- "top_edge": which edge of the image the TOP of the person's head points toward ("top", "left", "bottom", or "right").`;
 
   for (const model of models) {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
@@ -606,7 +604,6 @@ export default {
           return Response.json({ live, pinned, portals });
         }
 
-        // ---- CLOUD SYNCED USER PINNED TOOLS ----
         if (path === "/api/user/pins") {
           const auth = await getAuthContext(request, env);
           if (!auth.user || !env.DB) return Response.json({ pins: [] });
@@ -844,7 +841,7 @@ export default {
           if (path === "/api/extract-face-box") {
             if (!body.image?.data) return Response.json({ ok: false, error: "Image required." }, { status: 400 });
             const faceRes = await callGeminiExtractFaceBox(env.GEMINI_API_KEY, body.image);
-            if (faceRes.ok) await logUsage(env.DB, auth.user, "photoextract", "gemini_deep", 1, faceRes.model || "");
+            if (faceRes.ok) await logUsage(env.DB, auth.user, "photoextract", "extract", 1, faceRes.model || "");
             return Response.json(faceRes, { status: faceRes.ok ? 200 : 502 });
           }
 
