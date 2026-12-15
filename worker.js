@@ -194,6 +194,7 @@ async function ensureSchema(db) {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       from_user_id INTEGER NOT NULL,
       from_name TEXT NOT NULL,
+      from_device_id TEXT DEFAULT '',
       to_user_id INTEGER NOT NULL,
       job_type TEXT NOT NULL,
       title TEXT NOT NULL,
@@ -210,6 +211,11 @@ async function ensureSchema(db) {
       PRIMARY KEY (job_id, chunk_idx)
     )`)
   ]);
+
+  // Safe migration for existing remote_jobs table
+  try {
+    await db.prepare("ALTER TABLE remote_jobs ADD COLUMN from_device_id TEXT DEFAULT ''").run();
+  } catch {}
 
   await db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES (?, '1')").bind(LOCK_KEY).run();
 
@@ -667,7 +673,6 @@ export default {
           return Response.json({ live, pinned, portals });
         }
 
-        // ---- CLOUD SYNCED USER PINNED TOOLS ----
         if (path === "/api/user/pins") {
           const auth = await getAuthContext(request, env);
           if (!auth.user || !env.DB) return Response.json({ pins: [] });
@@ -692,7 +697,7 @@ export default {
           }
         }
 
-        // ---- REMOTE DESK & REMOTE PRINT ROUTES ----
+        // ---- REMOTE DESK, REMOTE PRINT & SAME-ID PHONE-TO-PC AADHAAR LIVE SYNC ----
         if (path.startsWith("/api/remote/")) {
           const auth = await getAuthContext(request, env);
           if (!auth.user || !env.DB) {
@@ -764,7 +769,8 @@ export default {
           if (path === "/api/remote/send" && request.method === "POST") {
             await cleanupOldRemoteJobs(env.DB);
             const body = await request.json().catch(() => ({}));
-            const toUserId = parseInt(body.toUserId, 10);
+            const toUserId = body.toUserId === "self" ? auth.user.id : parseInt(body.toUserId, 10);
+            const fromDeviceId = String(body.fromDeviceId || "").slice(0, 64);
             const rawData = String(body.data || "");
             if (!toUserId || !rawData) {
               return Response.json({ error: "Target user and data required." }, { status: 400 });
@@ -773,23 +779,28 @@ export default {
               return Response.json({ error: "Payload too large (max ~6 MB)." }, { status: 413 });
             }
 
-            const targetStatus = await env.DB.prepare("SELECT accept_remote FROM remote_codes WHERE user_id = ?").bind(toUserId).first();
-            if (targetStatus && targetStatus.accept_remote === 0) {
-              return Response.json({ error: "Target user turned OFF Remote Print." }, { status: 403 });
+            if (toUserId !== auth.user.id) {
+              const targetStatus = await env.DB.prepare("SELECT accept_remote FROM remote_codes WHERE user_id = ?").bind(toUserId).first();
+              if (targetStatus && targetStatus.accept_remote === 0) {
+                return Response.json({ error: "Target user turned OFF Remote Print." }, { status: 403 });
+              }
             }
 
-            // Safely chunk into 220KB pieces so D1 stays well under its 1MB row limit!
+            const allowedTypes = new Set(["print", "file", "aadhaar_sync"]);
+            const jobType = allowedTypes.has(body.jobType) ? body.jobType : "print";
+
             const CHUNK_SIZE = 220000;
             const totalChunks = Math.ceil(rawData.length / CHUNK_SIZE);
             const now = new Date().toISOString();
 
             const ins = await env.DB.prepare(
-              "INSERT INTO remote_jobs (from_user_id, from_name, to_user_id, job_type, title, file_name, mime_type, total_chunks, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)"
+              "INSERT INTO remote_jobs (from_user_id, from_name, from_device_id, to_user_id, job_type, title, file_name, mime_type, total_chunks, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)"
             ).bind(
               auth.user.id,
               auth.user.name,
+              fromDeviceId,
               toUserId,
-              body.jobType === "file" ? "file" : "print",
+              jobType,
               String(body.title || "Remote Job").slice(0, 120),
               String(body.fileName || "remote-file.jpg").slice(0, 120),
               String(body.mimeType || "application/json").slice(0, 80),
@@ -807,14 +818,18 @@ export default {
             }
             if (stmts.length) await env.DB.batch(stmts);
 
-            await logUsage(env.DB, auth.user, "remote", body.jobType === "file" ? "send_file" : "remote_print", 0, `to #${toUserId}`);
+            if (jobType !== "aadhaar_sync") {
+              await logUsage(env.DB, auth.user, "remote", jobType === "file" ? "send_file" : "remote_print", 0, `to #${toUserId}`);
+            }
             return Response.json({ ok: true, jobId });
           }
 
           if (path === "/api/remote/inbox" && request.method === "GET") {
+            const deviceId = (url.searchParams.get("deviceId") || "").trim();
+            // Skip jobs sent by THIS SAME DEVICE so Phone never echoes its own scanned card back!
             const job = await env.DB.prepare(
-              "SELECT id, from_name, job_type, title, file_name, mime_type, total_chunks, created_at FROM remote_jobs WHERE to_user_id = ? AND status = 'pending' ORDER BY id ASC LIMIT 1"
-            ).bind(auth.user.id).first();
+              "SELECT id, from_name, from_device_id, job_type, title, file_name, mime_type, total_chunks, created_at FROM remote_jobs WHERE to_user_id = ? AND status = 'pending' AND (from_device_id IS NULL OR from_device_id = '' OR from_device_id != ?) ORDER BY id ASC LIMIT 1"
+            ).bind(auth.user.id, deviceId || "__none__").first();
 
             if (!job) return Response.json({ job: null });
 
