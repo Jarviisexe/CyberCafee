@@ -4,7 +4,6 @@ const MAX_AADHAAR_SHEETS = 10;
 const aadhaarZone = document.getElementById('aadhaarDropZone');
 const aadhaarInput = document.getElementById('aadhaarFileInput');
 
-// 1 to 10 independent Aadhaar A4 sheets (each has its own FRONT & BACK!)
 function makeEmptySide() {
   return { rawImg: null, warpedCanvas: null, cleanCanvas: null, corners: null };
 }
@@ -14,9 +13,7 @@ function makeEmptySheet() {
 
 const aadhaarSheets = [makeEmptySheet()];
 let activeSheetIdx = 0;
-let cameraFlowActive = false;
 
-// Point core.js state.front & state.back directly to active sheet (100% Crop Modal compatible!)
 function bindActiveSheetToState() {
   const sh = aadhaarSheets[activeSheetIdx];
   state.front = sh.front;
@@ -24,9 +21,198 @@ function bindActiveSheetToState() {
 }
 bindActiveSheetToState();
 
-// ---------------- INIT UI: 1-10 SHEET BAR + CAMERA SCAN + LIVE SYNC TO PC ----------------
+// ---------------- IN-APP LIVE CAMERA VIEWFINDER (NEVER KILLS ANDROID TAB!) ----------------
+let _camStream = null;
+let _camTorchOn = false;
+
+function ensureLiveCamModal() {
+  let modal = document.getElementById('aadhaarLiveCamModal');
+  if (modal) return modal;
+
+  modal = document.createElement('div');
+  modal.id = 'aadhaarLiveCamModal';
+  modal.style.cssText = [
+    'position:fixed;inset:0;z-index:4000;background:#000;display:none;flex-direction:column;',
+    'justify-content:space-between;overflow:hidden;touch-action:none;'
+  ].join('');
+
+  modal.innerHTML = `
+    <div style="position:relative;z-index:4;display:flex;align-items:center;justify-content:space-between;padding:12px 14px;background:rgba(6,11,25,0.82);backdrop-filter:blur(8px);color:#fff;">
+      <div>
+        <strong id="camStepTitle" style="font-size:0.95rem;color:#38bdf8;">Aadhaar #1 — Capture FRONT</strong>
+        <div id="camStepSub" style="font-size:0.72rem;color:#cbd5e1;">Card ko green box ke andar rakh kar click karo</div>
+      </div>
+      <div style="display:flex;gap:7px;">
+        <button type="button" id="camTorchBtn" class="mini-btn" style="flex:0;padding:6px 10px;display:none;" onclick="toggleLiveCamTorch()">🔦</button>
+        <button type="button" class="mini-btn danger" style="flex:0;padding:6px 12px;" onclick="closeLiveCamera()">✕ Close</button>
+      </div>
+    </div>
+
+    <div style="position:relative;flex:1;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#000;">
+      <video id="aadhaarCamVideo" autoplay playsinline muted style="width:100%;height:100%;object-fit:cover;"></video>
+      <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;padding:18px;">
+        <div style="width:92%;max-width:460px;aspect-ratio:85.6/54;border:2.5px solid #34d399;border-radius:14px;box-shadow:0 0 0 9999px rgba(0,0,0,0.48), 0 0 22px rgba(52,211,153,0.45);position:relative;">
+          <span id="camFrameTag" style="position:absolute;top:-28px;left:50%;transform:translateX(-50%);background:#10b981;color:#042f2e;font-size:0.74rem;font-weight:900;padding:3px 12px;border-radius:999px;white-space:nowrap;">FRONT SIDE</span>
+        </div>
+      </div>
+      <div id="camFlashFx" style="position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity 0.14s;"></div>
+    </div>
+
+    <div style="position:relative;z-index:4;padding:14px 16px 22px;background:rgba(6,11,25,0.92);display:flex;align-items:center;justify-content:space-between;gap:10px;">
+      <button type="button" class="mini-btn" style="flex:0;padding:9px 12px;" onclick="switchCamTargetSide()">⇄ Front/Back</button>
+      <button type="button" id="camShutterBtn" onclick="captureFromLiveCamera()" style="width:68px;height:68px;border-radius:50%;border:4px solid #38bdf8;background:#ffffff;cursor:pointer;box-shadow:0 0 22px rgba(56,189,248,0.55);font-size:1.4rem;">📸</button>
+      <button type="button" id="camNextSheetBtn" class="mini-btn" style="flex:0;padding:9px 12px;border-color:#34d399;color:#6ee7b7;" onclick="camMoveToNextAadhaar()">➕ Next #2</button>
+    </div>
+  `;
+  document.body.appendChild(modal);
+  return modal;
+}
+
+function syncLiveCamLabels() {
+  const side = state.nextTarget || 'front';
+  const title = document.getElementById('camStepTitle');
+  const tag = document.getElementById('camFrameTag');
+  const nextBtn = document.getElementById('camNextSheetBtn');
+  if (title) title.textContent = `Aadhaar #${activeSheetIdx + 1} — Capture ${side.toUpperCase()}`;
+  if (tag) {
+    tag.textContent = `AADHAAR #${activeSheetIdx + 1} • ${side.toUpperCase()}`;
+    tag.style.background = side === 'front' ? '#10b981' : '#38bdf8';
+  }
+  if (nextBtn) {
+    nextBtn.textContent = aadhaarSheets.length < MAX_AADHAAR_SHEETS
+      ? `➕ Next #${activeSheetIdx + 2 <= MAX_AADHAAR_SHEETS ? aadhaarSheets.length + 1 : MAX_AADHAAR_SHEETS}`
+      : '✓ Max 10';
+    nextBtn.disabled = aadhaarSheets.length >= MAX_AADHAAR_SHEETS;
+  }
+}
+
+window.startPhoneCameraScan = async function () {
+  if (!state.front.cleanCanvas) setNextTarget('front');
+  else if (!state.back.cleanCanvas) setNextTarget('back');
+  else if (aadhaarSheets.length < MAX_AADHAAR_SHEETS) {
+    window.addNewAadhaarSheet();
+    setNextTarget('front');
+  } else {
+    setNextTarget('front');
+  }
+
+  // Try built-in Live Camera Viewfinder first (ZERO tab reload / ZERO Android app kill!)
+  if (navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function') {
+    const modal = ensureLiveCamModal();
+    const video = document.getElementById('aadhaarCamVideo');
+    const torchBtn = document.getElementById('camTorchBtn');
+    try {
+      _camStream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { ideal: 'environment' },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 }
+        },
+        audio: false
+      });
+      video.srcObject = _camStream;
+      await video.play();
+      _camTorchOn = false;
+
+      // Show torch button if phone supports rear flash
+      const track = _camStream.getVideoTracks()[0];
+      const caps = track?.getCapabilities ? track.getCapabilities() : {};
+      if (torchBtn) torchBtn.style.display = caps.torch ? 'inline-block' : 'none';
+
+      syncLiveCamLabels();
+      modal.style.display = 'flex';
+      return;
+    } catch (err) {
+      console.warn('Live camera unavailable, falling back to file input:', err);
+      closeLiveCamera();
+    }
+  }
+
+  // Fallback only if browser denied/lacks getUserMedia
+  document.getElementById('aadhaarCamInput')?.click();
+};
+
+window.toggleLiveCamTorch = async function () {
+  if (!_camStream) return;
+  const track = _camStream.getVideoTracks()[0];
+  if (!track || !track.applyConstraints) return;
+  try {
+    _camTorchOn = !_camTorchOn;
+    await track.applyConstraints({ advanced: [{ torch: _camTorchOn }] });
+    const btn = document.getElementById('camTorchBtn');
+    if (btn) btn.style.background = _camTorchOn ? '#f59e0b' : '';
+  } catch {}
+};
+
+window.switchCamTargetSide = function () {
+  setNextTarget(state.nextTarget === 'front' ? 'back' : 'front');
+  syncLiveCamLabels();
+};
+
+window.camMoveToNextAadhaar = function () {
+  if (window.addNewAadhaarSheet()) {
+    setNextTarget('front');
+    syncLiveCamLabels();
+    showToast(`Ready for Aadhaar #${activeSheetIdx + 1} FRONT!`);
+  }
+};
+
+window.closeLiveCamera = function () {
+  if (_camStream) {
+    _camStream.getTracks().forEach((t) => { try { t.stop(); } catch {} });
+    _camStream = null;
+  }
+  _camTorchOn = false;
+  const modal = document.getElementById('aadhaarLiveCamModal');
+  const video = document.getElementById('aadhaarCamVideo');
+  if (video) video.srcObject = null;
+  if (modal) modal.style.display = 'none';
+};
+
+window.captureFromLiveCamera = async function () {
+  const video = document.getElementById('aadhaarCamVideo');
+  if (!video || !video.videoWidth || !video.videoHeight) return;
+
+  // Quick camera shutter flash feedback
+  const fx = document.getElementById('camFlashFx');
+  if (fx) {
+    fx.style.opacity = '0.75';
+    setTimeout(() => { fx.style.opacity = '0'; }, 130);
+  }
+
+  const vw = video.videoWidth, vh = video.videoHeight;
+  const maxDim = 1500;
+  const sc = Math.min(1, maxDim / Math.max(vw, vh));
+  const c = document.createElement('canvas');
+  c.width = Math.round(vw * sc);
+  c.height = Math.round(vh * sc);
+  c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
+
+  const dataUrl = c.toDataURL('image/jpeg', 0.94);
+  c.width = 0; c.height = 0;
+
+  const img = await loadImageFromSrc(dataUrl);
+  const capturedSide = state.nextTarget || 'front';
+  const capturedSheet = activeSheetIdx;
+
+  // Queue captured frame cleanly for DocAligner + PC Live Sync (camera stays open!)
+  _aadhaarQueue.push({ img, targetSide: capturedSide, targetSheet: capturedSheet, fromLiveCam: true });
+
+  // Advance camera guide smoothly: FRONT -> BACK -> Ready for Next Aadhaar
+  if (capturedSide === 'front') {
+    setNextTarget('back');
+    syncLiveCamLabels();
+    showToast(`📸 #${capturedSheet + 1} FRONT captured! Ab BACK click karo`);
+  } else {
+    showToast(`📸 #${capturedSheet + 1} BACK captured! Tap ➕ Next ya ✕ Close`);
+    syncLiveCamLabels();
+  }
+
+  if (!_aadhaarBusy) drainAadhaarQueue();
+};
+
+// ---------------- INIT UI ----------------
 (function initAadhaarUI() {
-  // 1. Clean AI Auto-Crop checkbox & Default Filter = Original
   const cb = document.getElementById('autoSetCheck');
   if (cb) {
     cb.checked = true;
@@ -43,7 +229,7 @@ bindActiveSheetToState();
     b.classList.toggle('active', b.dataset.filter === 'original');
   });
 
-  // 2. Hidden Phone Back-Camera Input
+  // Fallback file input (only used if getUserMedia is unavailable)
   const camInput = document.createElement('input');
   camInput.type = 'file';
   camInput.id = 'aadhaarCamInput';
@@ -51,14 +237,10 @@ bindActiveSheetToState();
   camInput.setAttribute('capture', 'environment');
   camInput.hidden = true;
   aadhaarZone.parentNode.insertBefore(camInput, aadhaarZone);
-
   camInput.addEventListener('change', (e) => {
-    if (e.target.files?.length) {
-      enqueueAadhaarFiles(Array.from(e.target.files), camInput, true);
-    }
+    if (e.target.files?.length) enqueueAadhaarFiles(Array.from(e.target.files), camInput);
   });
 
-  // 3. Multi-Aadhaar Switcher Bar (1 to 10 Separate A4 Sheets!)
   const sheetBar = document.createElement('div');
   sheetBar.id = 'aadhaarSheetBar';
   sheetBar.style.cssText = 'margin-bottom:10px;padding:9px 10px;border-radius:10px;background:rgba(15,23,42,0.72);border:1px solid rgba(56,189,248,0.28);';
@@ -71,14 +253,11 @@ bindActiveSheetToState();
   `;
   aadhaarZone.parentNode.insertBefore(sheetBar, aadhaarZone);
 
-  // 4. Phone Camera Scan + Auto-Sync to My PC Controls
   const camBar = document.createElement('div');
   camBar.id = 'aadhaarCamControls';
   camBar.style.cssText = 'display:flex;flex-direction:column;gap:8px;margin-bottom:12px;';
   camBar.innerHTML = `
-    <div style="display:flex;gap:8px;align-items:center;">
-      <button type="button" class="btn-main btn-primary" id="aadhaarCamScanBtn" style="flex:1;padding:10px 12px;" onclick="startPhoneCameraScan()">📷 Camera Scan (Front → Back)</button>
-    </div>
+    <button type="button" class="btn-main btn-primary full-width" style="padding:10px 12px;" onclick="startPhoneCameraScan()">📷 Live Camera Scan (Front → Back)</button>
     <label class="inline-check" style="justify-content:space-between;padding:7px 10px;border-radius:9px;background:rgba(16,185,129,0.12);border:1px solid rgba(52,211,153,0.35);color:#a7f3d0;">
       <span style="display:inline-flex;align-items:center;gap:6px;">
         <input type="checkbox" id="aadhaarLiveSyncCheck" checked />
@@ -86,13 +265,6 @@ bindActiveSheetToState();
       </span>
       <span id="aadhaarSyncBadge" style="font-size:0.7rem;color:#34d399;font-weight:800;">ON</span>
     </label>
-    <div id="aadhaarCamNextPrompt" style="display:none;padding:10px 12px;border-radius:10px;background:linear-gradient(135deg,rgba(37,99,235,0.22),rgba(16,185,129,0.22));border:1px solid #38bdf8;text-align:center;">
-      <div id="aadhaarCamNextText" style="font-size:0.82rem;font-weight:800;color:#fff;margin-bottom:8px;"></div>
-      <div style="display:flex;gap:8px;">
-        <button type="button" class="btn-main btn-success" id="aadhaarCamNextBtn" style="flex:1;padding:9px;" onclick="triggerNextCameraStep()">📷 Capture BACK</button>
-        <button type="button" class="btn-main btn-dark" style="padding:9px 14px;" onclick="closeCameraPrompt()">Done</button>
-      </div>
-    </div>
   `;
   aadhaarZone.insertAdjacentElement('afterend', camBar);
 
@@ -138,7 +310,6 @@ function renderAadhaarSheetBar() {
     return `<button type="button" class="mini-btn" style="flex:0;padding:4px 10px;${style}" onclick="selectAadhaarSheet(${i})">#${i + 1}${mark}</button>`;
   }).join('');
 
-  // Update Print button label when multiple Aadhaars are loaded
   const printBtn = document.querySelector('#aadhaarTab .btn-success');
   if (printBtn) {
     printBtn.textContent = readyCnt > 1 ? `🖨️ Print All ${readyCnt} A4 Sheets` : '🖨️ Print A4 Sheet';
@@ -166,68 +337,7 @@ window.addNewAadhaarSheet = function () {
   return true;
 };
 
-// ---------------- PHONE CAMERA GUIDED SCAN (FRONT -> BACK -> NEXT AADHAAR) ----------------
-let _nextCamAction = 'front';
-
-window.startPhoneCameraScan = function () {
-  cameraFlowActive = true;
-  if (!state.front.cleanCanvas) setNextTarget('front');
-  else if (!state.back.cleanCanvas) setNextTarget('back');
-  else if (aadhaarSheets.length < MAX_AADHAAR_SHEETS) {
-    window.addNewAadhaarSheet();
-    setNextTarget('front');
-  } else {
-    setNextTarget('front');
-  }
-  document.getElementById('aadhaarCamInput')?.click();
-};
-
-function showCameraNextPrompt(mode) {
-  const box = document.getElementById('aadhaarCamNextPrompt');
-  const txt = document.getElementById('aadhaarCamNextText');
-  const btn = document.getElementById('aadhaarCamNextBtn');
-  if (!box || !txt || !btn) return;
-
-  _nextCamAction = mode;
-  if (mode === 'back') {
-    txt.textContent = `✅ Aadhaar #${activeSheetIdx + 1} FRONT Set! Ab card palat ke BACK click karo:`;
-    btn.textContent = `📷 Capture BACK (#${activeSheetIdx + 1})`;
-    box.style.display = 'block';
-  } else if (mode === 'next_sheet') {
-    if (aadhaarSheets.length < MAX_AADHAAR_SHEETS) {
-      txt.textContent = `✅ Aadhaar #${activeSheetIdx + 1} Complete! Agla Aadhaar scan karna hai?`;
-      btn.textContent = `➕ Scan Next Aadhaar (#${aadhaarSheets.length + 1})`;
-      box.style.display = 'block';
-    } else {
-      txt.textContent = `🎉 All ${MAX_AADHAAR_SHEETS} Aadhaars Ready!`;
-      btn.style.display = 'none';
-      box.style.display = 'block';
-    }
-  } else {
-    box.style.display = 'none';
-  }
-}
-
-window.triggerNextCameraStep = function () {
-  document.getElementById('aadhaarCamNextPrompt').style.display = 'none';
-  if (_nextCamAction === 'back') {
-    setNextTarget('back');
-    document.getElementById('aadhaarCamInput')?.click();
-  } else if (_nextCamAction === 'next_sheet') {
-    if (window.addNewAadhaarSheet()) {
-      setNextTarget('front');
-      document.getElementById('aadhaarCamInput')?.click();
-    }
-  }
-};
-
-window.closeCameraPrompt = function () {
-  cameraFlowActive = false;
-  const box = document.getElementById('aadhaarCamNextPrompt');
-  if (box) box.style.display = 'none';
-};
-
-// ---------------- FILE READING & SMART QUEUE ----------------
+// ---------------- FILE READING & QUEUE ----------------
 function isValidImageFile(f) {
   if (!f) return false;
   if (!f.type) return true;
@@ -283,16 +393,14 @@ async function readImageFileFast(file, maxDim = 1500) {
 
 aadhaarZone.addEventListener('click', () => aadhaarInput.click());
 aadhaarInput.addEventListener('change', (e) => {
-  if (e.target.files?.length) {
-    enqueueAadhaarFiles(Array.from(e.target.files), aadhaarInput, false);
-  }
+  if (e.target.files?.length) enqueueAadhaarFiles(Array.from(e.target.files), aadhaarInput);
 });
 aadhaarZone.addEventListener('dragover', (e) => { e.preventDefault(); aadhaarZone.classList.add('dragover'); });
 aadhaarZone.addEventListener('dragleave', () => aadhaarZone.classList.remove('dragover'));
 aadhaarZone.addEventListener('drop', (e) => {
   e.preventDefault();
   aadhaarZone.classList.remove('dragover');
-  if (e.dataTransfer.files?.length) enqueueAadhaarFiles(Array.from(e.dataTransfer.files), null, false);
+  if (e.dataTransfer.files?.length) enqueueAadhaarFiles(Array.from(e.dataTransfer.files), null);
 });
 
 function setNextTarget(side) {
@@ -313,7 +421,7 @@ function showImmediateSlotPreview(side, img, statusText = '⚡ AI Cropping...') 
 const _aadhaarQueue = [];
 let _aadhaarBusy = false;
 
-async function enqueueAadhaarFiles(files, inputEl = null, fromCamera = false) {
+async function enqueueAadhaarFiles(files, inputEl = null) {
   const imgs = Array.from(files || []).filter(isValidImageFile).slice(0, 2);
   if (!imgs.length) {
     if (inputEl) inputEl.value = '';
@@ -323,7 +431,7 @@ async function enqueueAadhaarFiles(files, inputEl = null, fromCamera = false) {
   try {
     for (const file of imgs) {
       const img = await readImageFileFast(file, 1500);
-      _aadhaarQueue.push({ img, fromCamera });
+      _aadhaarQueue.push({ img, targetSide: null, targetSheet: null, fromLiveCam: false });
     }
   } catch (err) {
     console.error('Read error:', err);
@@ -342,53 +450,55 @@ async function drainAadhaarQueue() {
 
   try {
     while (_aadhaarQueue.length > 0) {
-      const { img, fromCamera } = _aadhaarQueue.shift();
-      const target = state.nextTarget || 'front';
-      setNextTarget(target === 'front' ? 'back' : 'front');
-      state[target].rawImg = img;
+      const item = _aadhaarQueue.shift();
+      const { img, fromLiveCam } = item;
+
+      const sheetIdx = item.targetSheet !== null ? item.targetSheet : activeSheetIdx;
+      const sh = aadhaarSheets[sheetIdx] || aadhaarSheets[activeSheetIdx];
+      const target = item.targetSide || state.nextTarget || 'front';
+
+      if (!fromLiveCam) {
+        setNextTarget(target === 'front' ? 'back' : 'front');
+      }
+      sh[target].rawImg = img;
 
       const aiAutoCrop = document.getElementById('autoSetCheck')?.checked !== false;
-      showImmediateSlotPreview(target, img, aiAutoCrop ? '⚡ AI Cropping...' : 'Adjust Crop');
+      if (sheetIdx === activeSheetIdx) {
+        showImmediateSlotPreview(target, img, aiAutoCrop ? '⚡ AI Cropping...' : 'Adjust Crop');
+      }
 
-      if (!aiAutoCrop) {
+      if (!aiAutoCrop && !fromLiveCam) {
         setProgress(false);
         openCropModal({ mode: 'aadhaar', side: target }, img, false, getDefaultCorners(img, 0.01));
         continue;
       }
 
-      const t0 = performance.now();
       const det = typeof window.docAlignerDetect === 'function'
-        ? await window.docAlignerDetect(img, true)
+        ? await window.docAlignerDetect(img, !fromLiveCam)
         : { corners: getDefaultCorners(img, 0.01), source: 'full' };
 
-      state[target].corners = det.corners;
-      state[target].warpedCanvas = await warpPerspectiveAsync(img, det.corners);
-      await processAadhaarSide(target);
+      sh[target].corners = det.corners;
+      sh[target].warpedCanvas = await warpPerspectiveAsync(img, det.corners);
+      const contrast = Number(document.getElementById('contrastSlider').value) / 100;
+      sh[target].cleanCanvas = await applyScanFilterAsync(sh[target].warpedCanvas, state.filter, contrast);
+
+      if (sheetIdx === activeSheetIdx) {
+        updateAadhaarSlotUI(target);
+        renderA4();
+      }
       renderAadhaarSheetBar();
-      renderA4();
 
-      // Instant Same-User-ID Live Sync to PC!
       const syncOn = document.getElementById('aadhaarLiveSyncCheck')?.checked;
-      if (syncOn && typeof window.syncAadhaarCardToMyPC === 'function' && state[target].warpedCanvas) {
-        window.syncAadhaarCardToMyPC(activeSheetIdx, target, state[target].warpedCanvas);
+      if (syncOn && typeof window.syncAadhaarCardToMyPC === 'function' && sh[target].warpedCanvas) {
+        window.syncAadhaarCardToMyPC(sheetIdx, target, sh[target].warpedCanvas);
       }
 
-      const ms = Math.round(performance.now() - t0);
-      if (det.source === 'docaligner') {
-        showToast(`⚡ #${activeSheetIdx + 1} ${target.toUpperCase()} cropped (${ms}ms)${syncOn ? ' • Syncing PC!' : ''}`);
-      } else if (det.errorMsg) {
-        showToast(det.errorMsg);
-      } else {
-        showToast(`#${activeSheetIdx + 1} ${target.toUpperCase()} added`);
-      }
-
-      // Guided Phone Camera Step: Front -> Back -> Next Aadhaar!
-      if (fromCamera || cameraFlowActive) {
-        if (!state.back.cleanCanvas) {
-          showCameraNextPrompt('back');
-        } else {
-          showCameraNextPrompt('next_sheet');
-        }
+      if (!fromLiveCam) {
+        showToast(
+          det.source === 'docaligner'
+            ? `⚡ #${sheetIdx + 1} ${target.toUpperCase()} cropped${syncOn ? ' • Syncing PC!' : ''}`
+            : (det.errorMsg || `#${sheetIdx + 1} ${target.toUpperCase()} added`)
+        );
       }
     }
   } catch (err) {
@@ -400,16 +510,14 @@ async function drainAadhaarQueue() {
   }
 }
 
-window.handleAadhaarFiles = (files) => enqueueAadhaarFiles(files, null, false);
+window.handleAadhaarFiles = (files) => enqueueAadhaarFiles(files, null);
 
-// ---------------- LIVE RECEIVER FROM PHONE (SAME USER ID -> PC!) ----------------
 window.receiveSyncedAadhaarCard = async function (sheetIdx, side, dataUrl) {
   const idx = Math.max(0, Math.min(MAX_AADHAAR_SHEETS - 1, Number(sheetIdx) || 0));
   while (aadhaarSheets.length <= idx) {
     aadhaarSheets.push(makeEmptySheet());
   }
 
-  // Open Aadhaar tab if PC is currently on Homepage
   if (state.activeTab === 'homeTab' && typeof window.switchTab === 'function') {
     window.switchTab('aadhaarTab');
   }
@@ -435,7 +543,6 @@ window.receiveSyncedAadhaarCard = async function (sheetIdx, side, dataUrl) {
   showToast(`📱 Aadhaar #${idx + 1} ${targetSide.toUpperCase()} synced live from Phone!`);
 };
 
-// ---------------- SLOT ACTIONS ----------------
 function swapAadhaarSides() {
   const sh = aadhaarSheets[activeSheetIdx];
   [sh.front, sh.back] = [sh.back, sh.front];
@@ -464,7 +571,6 @@ function clearAllAadhaar() {
   updateAadhaarSlotUI('front');
   updateAadhaarSlotUI('back');
   setNextTarget('front');
-  closeCameraPrompt();
   renderAadhaarSheetBar();
   renderA4();
 }
