@@ -183,6 +183,31 @@ async function ensureSchema(db) {
       user_id INTEGER PRIMARY KEY,
       pins_json TEXT NOT NULL,
       updated_at TEXT NOT NULL
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS remote_codes (
+      user_id INTEGER PRIMARY KEY,
+      pair_code TEXT UNIQUE NOT NULL,
+      accept_remote INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT NOT NULL
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS remote_jobs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      from_user_id INTEGER NOT NULL,
+      from_name TEXT NOT NULL,
+      to_user_id INTEGER NOT NULL,
+      job_type TEXT NOT NULL,
+      title TEXT NOT NULL,
+      file_name TEXT,
+      mime_type TEXT,
+      total_chunks INTEGER NOT NULL DEFAULT 1,
+      status TEXT NOT NULL DEFAULT 'pending',
+      created_at TEXT NOT NULL
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS remote_chunks (
+      job_id INTEGER NOT NULL,
+      chunk_idx INTEGER NOT NULL,
+      chunk_data TEXT NOT NULL,
+      PRIMARY KEY (job_id, chunk_idx)
     )`)
   ]);
 
@@ -208,6 +233,45 @@ async function ensureSchema(db) {
     );
   }
   schemaReady = true;
+}
+
+function generateSixDigitCode() {
+  const arr = new Uint32Array(1);
+  crypto.getRandomValues(arr);
+  return String(100000 + (arr[0] % 900000));
+}
+
+async function ensureUserRemoteCode(db, userId, forceNew = false) {
+  await ensureSchema(db);
+  if (!forceNew) {
+    const existing = await db.prepare("SELECT pair_code, accept_remote FROM remote_codes WHERE user_id = ?").bind(userId).first();
+    if (existing) return existing;
+  }
+  const now = new Date().toISOString();
+  for (let tries = 0; tries < 6; tries++) {
+    const code = generateSixDigitCode();
+    try {
+      await db.prepare(
+        "INSERT INTO remote_codes (user_id, pair_code, accept_remote, updated_at) VALUES (?, ?, 1, ?) ON CONFLICT(user_id) DO UPDATE SET pair_code = excluded.pair_code, updated_at = excluded.updated_at"
+      ).bind(userId, code, now).run();
+      return await db.prepare("SELECT pair_code, accept_remote FROM remote_codes WHERE user_id = ?").bind(userId).first();
+    } catch {}
+  }
+  return { pair_code: generateSixDigitCode(), accept_remote: 1 };
+}
+
+async function cleanupOldRemoteJobs(db) {
+  try {
+    const cutoff = new Date(Date.now() - 20 * 60 * 1000).toISOString();
+    const old = await db.prepare("SELECT id FROM remote_jobs WHERE created_at < ? OR status = 'done'").bind(cutoff).all();
+    const ids = (old.results || []).map((r) => r.id);
+    if (ids.length) {
+      await db.batch([
+        ...ids.map((id) => db.prepare("DELETE FROM remote_chunks WHERE job_id = ?").bind(id)),
+        ...ids.map((id) => db.prepare("DELETE FROM remote_jobs WHERE id = ?").bind(id))
+      ]);
+    }
+  } catch {}
 }
 
 function normalizeIdentifier(raw) {
@@ -354,7 +418,6 @@ async function callGeminiAgent(apiKey, contents, appContext) {
   return { ok: false, error: lastError };
 }
 
-// FAST & ACCURATE ID PORTRAIT EXTRACTOR (Flash-Lite first = ~0.6s!)
 async function callGeminiExtractFaceBox(apiKey, image) {
   const models = ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash"];
   let lastError = "Portrait detection failed";
@@ -604,6 +667,7 @@ export default {
           return Response.json({ live, pinned, portals });
         }
 
+        // ---- CLOUD SYNCED USER PINNED TOOLS ----
         if (path === "/api/user/pins") {
           const auth = await getAuthContext(request, env);
           if (!auth.user || !env.DB) return Response.json({ pins: [] });
@@ -625,6 +689,153 @@ export default {
               "INSERT OR REPLACE INTO user_pins (user_id, pins_json, updated_at) VALUES (?, ?, ?)"
             ).bind(auth.user.id, JSON.stringify(pins), new Date().toISOString()).run();
             return Response.json({ ok: true, pins });
+          }
+        }
+
+        // ---- REMOTE DESK & REMOTE PRINT ROUTES ----
+        if (path.startsWith("/api/remote/")) {
+          const auth = await getAuthContext(request, env);
+          if (!auth.user || !env.DB) {
+            return Response.json({ error: "Please login first." }, { status: 401 });
+          }
+          await ensureSchema(env.DB);
+
+          if (path === "/api/remote/status" && request.method === "GET") {
+            const rc = await ensureUserRemoteCode(env.DB, auth.user.id, false);
+            let users = [];
+            if (auth.user.role === "admin") {
+              const uRes = await env.DB.prepare(`
+                SELECT u.id, u.name, u.identifier, u.last_active, COALESCE(rc.accept_remote, 1) as accept_remote
+                FROM users u LEFT JOIN remote_codes rc ON rc.user_id = u.id
+                WHERE u.status = 'active' AND u.id != ?
+                ORDER BY u.last_active DESC
+              `).bind(auth.user.id).all();
+              users = uRes.results || [];
+            }
+            return Response.json({
+              pairCode: rc.pair_code,
+              acceptRemote: rc.accept_remote !== 0,
+              users
+            });
+          }
+
+          if (path === "/api/remote/toggle" && request.method === "POST") {
+            const body = await request.json().catch(() => ({}));
+            if (body.regenerate) {
+              const rc = await ensureUserRemoteCode(env.DB, auth.user.id, true);
+              return Response.json({ ok: true, pairCode: rc.pair_code, acceptRemote: rc.accept_remote !== 0 });
+            }
+            const rc = await ensureUserRemoteCode(env.DB, auth.user.id, false);
+            const accept = body.acceptRemote === false ? 0 : 1;
+            await env.DB.prepare("UPDATE remote_codes SET accept_remote = ?, updated_at = ? WHERE user_id = ?")
+              .bind(accept, new Date().toISOString(), auth.user.id).run();
+            return Response.json({ ok: true, pairCode: rc.pair_code, acceptRemote: accept === 1 });
+          }
+
+          if (path === "/api/remote/resolve" && request.method === "POST") {
+            const body = await request.json().catch(() => ({}));
+            let target = null;
+
+            if (body.targetUserId) {
+              if (auth.user.role !== "admin") {
+                return Response.json({ error: "Direct user select is Admin-only. Use 6-digit Pair Code." }, { status: 403 });
+              }
+              target = await env.DB.prepare(`
+                SELECT u.id, u.name, u.identifier, COALESCE(rc.accept_remote, 1) as accept_remote
+                FROM users u LEFT JOIN remote_codes rc ON rc.user_id = u.id
+                WHERE u.id = ? AND u.status = 'active'
+              `).bind(parseInt(body.targetUserId, 10)).first();
+            } else if (body.pairCode) {
+              const code = String(body.pairCode).trim();
+              target = await env.DB.prepare(`
+                SELECT u.id, u.name, u.identifier, rc.accept_remote
+                FROM remote_codes rc JOIN users u ON u.id = rc.user_id
+                WHERE rc.pair_code = ? AND u.status = 'active'
+              `).bind(code).first();
+            }
+
+            if (!target) return Response.json({ error: "User or Pair Code not found." }, { status: 404 });
+            if (target.id === auth.user.id) return Response.json({ error: "Cannot connect to your own device." }, { status: 400 });
+            if (target.accept_remote === 0) return Response.json({ error: `${target.name} has Remote Print turned OFF.` }, { status: 403 });
+
+            return Response.json({ ok: true, target: { id: target.id, name: target.name, identifier: target.identifier } });
+          }
+
+          if (path === "/api/remote/send" && request.method === "POST") {
+            await cleanupOldRemoteJobs(env.DB);
+            const body = await request.json().catch(() => ({}));
+            const toUserId = parseInt(body.toUserId, 10);
+            const rawData = String(body.data || "");
+            if (!toUserId || !rawData) {
+              return Response.json({ error: "Target user and data required." }, { status: 400 });
+            }
+            if (rawData.length > 8500000) {
+              return Response.json({ error: "Payload too large (max ~6 MB)." }, { status: 413 });
+            }
+
+            const targetStatus = await env.DB.prepare("SELECT accept_remote FROM remote_codes WHERE user_id = ?").bind(toUserId).first();
+            if (targetStatus && targetStatus.accept_remote === 0) {
+              return Response.json({ error: "Target user turned OFF Remote Print." }, { status: 403 });
+            }
+
+            // Safely chunk into 220KB pieces so D1 stays well under its 1MB row limit!
+            const CHUNK_SIZE = 220000;
+            const totalChunks = Math.ceil(rawData.length / CHUNK_SIZE);
+            const now = new Date().toISOString();
+
+            const ins = await env.DB.prepare(
+              "INSERT INTO remote_jobs (from_user_id, from_name, to_user_id, job_type, title, file_name, mime_type, total_chunks, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)"
+            ).bind(
+              auth.user.id,
+              auth.user.name,
+              toUserId,
+              body.jobType === "file" ? "file" : "print",
+              String(body.title || "Remote Job").slice(0, 120),
+              String(body.fileName || "remote-file.jpg").slice(0, 120),
+              String(body.mimeType || "application/json").slice(0, 80),
+              totalChunks,
+              now
+            ).run();
+
+            const jobId = ins.meta?.last_row_id;
+            const stmts = [];
+            for (let i = 0; i < totalChunks; i++) {
+              stmts.push(
+                env.DB.prepare("INSERT INTO remote_chunks (job_id, chunk_idx, chunk_data) VALUES (?, ?, ?)")
+                  .bind(jobId, i, rawData.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE))
+              );
+            }
+            if (stmts.length) await env.DB.batch(stmts);
+
+            await logUsage(env.DB, auth.user, "remote", body.jobType === "file" ? "send_file" : "remote_print", 0, `to #${toUserId}`);
+            return Response.json({ ok: true, jobId });
+          }
+
+          if (path === "/api/remote/inbox" && request.method === "GET") {
+            const job = await env.DB.prepare(
+              "SELECT id, from_name, job_type, title, file_name, mime_type, total_chunks, created_at FROM remote_jobs WHERE to_user_id = ? AND status = 'pending' ORDER BY id ASC LIMIT 1"
+            ).bind(auth.user.id).first();
+
+            if (!job) return Response.json({ job: null });
+
+            const chRes = await env.DB.prepare(
+              "SELECT chunk_idx, chunk_data FROM remote_chunks WHERE job_id = ? ORDER BY chunk_idx ASC"
+            ).bind(job.id).all();
+            const fullData = (chRes.results || []).map((c) => c.chunk_data).join("");
+
+            return Response.json({ job: { ...job, data: fullData } });
+          }
+
+          if (path === "/api/remote/ack" && request.method === "POST") {
+            const body = await request.json().catch(() => ({}));
+            const jobId = parseInt(body.jobId, 10);
+            if (jobId) {
+              await env.DB.batch([
+                env.DB.prepare("UPDATE remote_jobs SET status = 'done' WHERE id = ? AND to_user_id = ?").bind(jobId, auth.user.id),
+                env.DB.prepare("DELETE FROM remote_chunks WHERE job_id = ?").bind(jobId)
+              ]);
+            }
+            return Response.json({ ok: true });
           }
         }
 
