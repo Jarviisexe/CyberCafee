@@ -1,4 +1,3 @@
-javascript
 (function () {
   const POLL_MS = 2000;
   const CONN_STORAGE_KEY = 'docstudio_remote_target_v1';
