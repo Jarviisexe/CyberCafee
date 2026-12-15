@@ -1,14 +1,31 @@
+javascript
 (function () {
-  const POLL_MS = 3000;
+  const POLL_MS = 2000;
   const CONN_STORAGE_KEY = 'docstudio_remote_target_v1';
   const AUTOPRINT_KEY = 'docstudio_remote_autoprint_v1';
+  const DEVICE_ID_KEY = 'docstudio_device_id_v1';
+
+  function getMyDeviceId() {
+    try {
+      let id = localStorage.getItem(DEVICE_ID_KEY);
+      if (!id) {
+        id = 'dev_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+        localStorage.setItem(DEVICE_ID_KEY, id);
+      }
+      return id;
+    } catch {
+      return 'dev_' + Math.random().toString(36).slice(2, 10);
+    }
+  }
+
+  const MY_DEVICE_ID = getMyDeviceId();
 
   const rm = {
     myCode: '',
     acceptRemote: true,
     autoPrint: false,
     users: [],
-    connectedTarget: null, // { id, name, identifier }
+    connectedTarget: null,
     activeIncomingJob: null,
     pollTimer: null,
     isPolling: false,
@@ -21,7 +38,6 @@
     if (savedConn) rm.connectedTarget = JSON.parse(savedConn);
   } catch {}
 
-  // ---------------- STYLES ----------------
   const style = document.createElement('style');
   style.textContent = `
     .nav-remote-btn {
@@ -76,7 +92,6 @@
   `;
   document.head.appendChild(style);
 
-  // ---------------- SOUND CHIME (ZERO EXTERNAL AUDIO FILE) ----------------
   function playChime() {
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
@@ -88,7 +103,7 @@
         osc.type = 'sine';
         osc.frequency.value = freq;
         gain.gain.setValueAtTime(0.001, start);
-        gain.gain.exponentialRampToValueAtTime(0.18, start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.16, start + 0.02);
         gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
         osc.connect(gain);
         gain.connect(ctx.destination);
@@ -96,9 +111,9 @@
         osc.stop(start + dur);
       };
       const t = ctx.currentTime;
-      beep(880, t, 0.16);
-      beep(1174.66, t + 0.17, 0.24);
-      setTimeout(() => ctx.close?.(), 700);
+      beep(880, t, 0.14);
+      beep(1174.66, t + 0.15, 0.22);
+      setTimeout(() => ctx.close?.(), 600);
     } catch {}
   }
 
@@ -107,11 +122,9 @@
     catch { return false; }
   }
 
-  // ---------------- UI INJECTION ----------------
   function injectRemoteUI() {
     if (document.getElementById('remoteDeskModal')) return;
 
-    // 1. Top Navbar "📡 Remote" button
     const nav = document.querySelector('.top-nav');
     if (nav && !document.getElementById('navRemoteBtn')) {
       const btn = document.createElement('button');
@@ -125,7 +138,6 @@
       else nav.appendChild(btn);
     }
 
-    // 2. Top Live Connected Banner inside <main class="container">
     const container = document.querySelector('main.container');
     if (container && !document.getElementById('remoteLiveBar')) {
       const bar = document.createElement('div');
@@ -142,11 +154,9 @@
       container.insertBefore(bar, container.firstChild);
     }
 
-    // 3. Modals HTML
     const modalsHtml = `
       <input type="file" id="rmQuickFileInput" accept=".pdf,application/pdf,image/*" hidden />
 
-      <!-- Remote Desk Control Modal -->
       <div class="modal-backdrop" id="remoteDeskModal" style="z-index:2600;" onclick="if(event.target===this) closeRemoteModal()">
         <div class="remote-modal-card">
           <div class="modal-header">
@@ -154,7 +164,6 @@
             <button class="btn-close" type="button" onclick="closeRemoteModal()">✕</button>
           </div>
           <div class="remote-modal-body">
-            <!-- My Receiver Status & 6-Digit Code -->
             <div class="remote-section">
               <div class="remote-section-title">This Device (Receiver / Printer PC)</div>
               <div class="remote-code-box">
@@ -169,7 +178,7 @@
               </div>
               <label class="checkbox-row" style="margin-top:4px;">
                 <input type="checkbox" id="rmAcceptCheck" checked onchange="toggleAcceptRemote(this.checked)" />
-                🟢 Allow receiving Remote Prints &amp; Files on this PC
+                🟢 Allow receiving Remote Prints &amp; Phone Scans on this PC
               </label>
               <label class="checkbox-row" style="margin-top:2px;">
                 <input type="checkbox" id="rmAutoPrintCheck" onchange="toggleAutoPrintMode(this.checked)" />
@@ -177,7 +186,6 @@
               </label>
             </div>
 
-            <!-- Connect to Another User -->
             <div class="remote-section">
               <div class="remote-section-title">Connect to Another User's Printer PC</div>
               <div id="rmAdminUserSelectWrap" style="display:none;">
@@ -194,7 +202,6 @@
               <div id="rmConnStatusBox" style="font-size:0.78rem;color:#94a3b8;font-weight:600;"></div>
             </div>
 
-            <!-- Connected Actions -->
             <div class="remote-section" id="rmConnectedActions" style="display:none;border-color:rgba(52,211,153,0.45);">
               <div class="remote-section-title" style="color:#34d399;">Active Remote Session</div>
               <div style="font-size:0.82rem;color:#e2e8f0;line-height:1.45;">
@@ -209,7 +216,6 @@
         </div>
       </div>
 
-      <!-- Incoming Remote Print / File Popup (On Receiver Laptop A!) -->
       <div class="modal-backdrop" id="remoteIncomingModal" style="z-index:2800;">
         <div class="remote-modal-card" style="max-width:520px;border-color:#34d399;">
           <div class="modal-header" style="background:linear-gradient(90deg,rgba(16,185,129,0.28),rgba(59,130,246,0.25));">
@@ -221,7 +227,6 @@
             <img id="rmIncImg" class="remote-incoming-preview" style="display:none;" alt="Incoming Preview" />
             <div id="rmIncPdfBox" style="display:none;padding:24px;text-align:center;border-radius:10px;background:#090e1d;border:1px dashed rgba(56,189,248,0.4);font-weight:700;color:#bae6fd;"></div>
 
-            <!-- Print Job Actions -->
             <div id="rmIncPrintBtns" style="display:none;flex-direction:column;gap:8px;">
               <button type="button" class="btn-main btn-success full-width" style="padding:13px;font-size:0.96rem;" onclick="executeIncomingPrint()">🖨️ Print Now</button>
               <div class="action-bar" style="margin-top:0;">
@@ -230,7 +235,6 @@
               </div>
             </div>
 
-            <!-- Raw File Actions (Send directly into any Tool!) -->
             <div id="rmIncFileBtns" style="display:none;flex-direction:column;gap:8px;">
               <div class="remote-tool-grid">
                 <button type="button" class="btn-main btn-primary" onclick="openIncomingInTool('aadhaar')">🪪 Aadhaar (A4)</button>
@@ -252,12 +256,9 @@
     const fileInput = document.getElementById('rmQuickFileInput');
     if (fileInput) {
       fileInput.addEventListener('change', (e) => {
-        if (e.target.files?.[0]) {
-          sendRawFileToConnected(e.target.files[0], fileInput);
-        }
+        if (e.target.files?.[0]) sendRawFileToConnected(e.target.files[0], fileInput);
       });
     }
-
     syncRemoteNavUI();
   }
 
@@ -275,10 +276,7 @@
 
     if (rm.connectedTarget) {
       const shortName = (rm.connectedTarget.name || 'User').split(' ')[0];
-      if (btn) {
-        btn.classList.add('connected');
-        btn.textContent = `📡 → ${shortName}`;
-      }
+      if (btn) { btn.classList.add('connected'); btn.textContent = `📡 → ${shortName}`; }
       if (bar) bar.classList.add('show');
       if (barTxt) {
         barTxt.textContent = `📡 Remote Mode ON → Connected to ${rm.connectedTarget.name} (${rm.connectedTarget.identifier}) • Pressing Print sends straight to their screen!`;
@@ -286,17 +284,13 @@
       if (connBox) connBox.innerHTML = `<span style="color:#34d399;">✅ Connected to <b>${rm.connectedTarget.name}</b></span>`;
       if (connActs) connActs.style.display = 'flex';
     } else {
-      if (btn) {
-        btn.classList.remove('connected');
-        btn.textContent = '📡 Remote';
-      }
+      if (btn) { btn.classList.remove('connected'); btn.textContent = '📡 Remote'; }
       if (bar) bar.classList.remove('show');
       if (connBox) connBox.textContent = 'Not connected — prints will run on your own PC.';
       if (connActs) connActs.style.display = 'none';
     }
   }
 
-  // ---------------- STATUS & CONNECTION APIs ----------------
   async function loadRemoteStatus() {
     if (!hasToken()) return;
     try {
@@ -366,7 +360,7 @@
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ acceptRemote: rm.acceptRemote })
     }).catch(() => {});
-    window.showToast?.(rm.acceptRemote ? '🟢 Remote Print Receiver ON' : '⚪ Remote Print Receiver OFF');
+    window.showToast?.(rm.acceptRemote ? '🟢 Remote Receiver ON' : '⚪ Remote Receiver OFF');
   };
 
   window.toggleAutoPrintMode = (val) => {
@@ -383,10 +377,7 @@
         body: JSON.stringify(payload)
       });
       const data = await res.json();
-      if (!res.ok || !data.ok) {
-        alert(data.error || 'Could not connect.');
-        return;
-      }
+      if (!res.ok || !data.ok) return alert(data.error || 'Could not connect.');
       rm.connectedTarget = data.target;
       try { localStorage.setItem(CONN_STORAGE_KEY, JSON.stringify(rm.connectedTarget)); } catch {}
       syncRemoteNavUI();
@@ -416,9 +407,31 @@
     window.showToast?.('Remote Print Disconnected');
   };
 
-  // ---------------- SEND PRINT SHEETS (INTERCEPTS ALL TOOLS AUTOMATICALLY!) ----------------
+  // ---------------- SAME-USER-ID LIVE AADHAAR SYNC (PHONE -> PC!) ----------------
+  window.syncAadhaarCardToMyPC = async function (sheetIdx, side, warpedCanvas) {
+    if (!hasToken() || !warpedCanvas) return;
+    try {
+      const dataUrl = warpedCanvas.toDataURL('image/jpeg', 0.88);
+      await fetch('/api/remote/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          toUserId: 'self',
+          fromDeviceId: MY_DEVICE_ID,
+          jobType: 'aadhaar_sync',
+          title: `Aadhaar #${sheetIdx + 1} ${side.toUpperCase()}`,
+          fileName: `aadhaar-${sheetIdx + 1}-${side}.jpg`,
+          mimeType: 'application/json',
+          data: JSON.stringify({ sheetIdx, side, dataUrl })
+        })
+      });
+    } catch (err) {
+      console.warn('Aadhaar live sync error:', err);
+    }
+  };
+
+  // ---------------- SEND REMOTE PRINT & RAW FILES ----------------
   async function compressPageDataUrl(srcUrl) {
-    // Keep crisp print quality while ensuring fast <350KB transfer per page
     if (srcUrl.startsWith('data:image/jpeg') && srcUrl.length < 480000) return srcUrl;
     const img = await loadImageFromSrc(srcUrl);
     const maxDim = 2100;
@@ -454,6 +467,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           toUserId: target.id,
+          fromDeviceId: MY_DEVICE_ID,
           jobType: 'print',
           title: `${toolLabel} (${pages.length} Page${pages.length > 1 ? 's' : ''})`,
           fileName: `Remote-Print-${Date.now()}.jpg`,
@@ -463,10 +477,7 @@
       });
 
       const d = await res.json().catch(() => ({}));
-      if (!res.ok || !d.ok) {
-        alert(d.error || 'Failed to send print.');
-        return;
-      }
+      if (!res.ok || !d.ok) return alert(d.error || 'Failed to send print.');
       window.showToast?.(`✅ Print sent to ${target.name}'s screen!`);
     } catch (err) {
       alert('Remote Print send failed: ' + (err.message || 'Network error'));
@@ -497,6 +508,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           toUserId: target.id,
+          fromDeviceId: MY_DEVICE_ID,
           jobType: 'file',
           title: `Raw File: ${file.name}`,
           fileName: file.name || 'shared-file',
@@ -517,7 +529,6 @@
     }
   }
 
-  // Hook window.triggerPrint cleanly so ALL 5 Print Tools automatically route to Connected User!
   function hookTriggerPrint() {
     if (typeof window.triggerPrint !== 'function' || window.triggerPrint._remoteHooked) return;
     rm.origTriggerPrint = window.triggerPrint;
@@ -532,7 +543,7 @@
     window.triggerPrint = wrapped;
   }
 
-  // ---------------- LIVE RECEIVER POLLING & POPUP (ON PRINTER PC!) ----------------
+  // ---------------- LIVE RECEIVER POLLING ----------------
   async function ackJob(jobId) {
     try {
       await fetch('/api/remote/ack', {
@@ -563,29 +574,22 @@
 
       titleEl.textContent = '🖨️ Incoming Remote Print Ready!';
       metaEl.innerHTML = `From: <strong style="color:#38bdf8;">${job.from_name}</strong> • ${job.title}`;
-      if (pages[0]) {
-        imgEl.src = pages[0];
-        imgEl.style.display = 'block';
-      } else {
-        imgEl.style.display = 'none';
-      }
+      if (pages[0]) { imgEl.src = pages[0]; imgEl.style.display = 'block'; }
+      else { imgEl.style.display = 'none'; }
       pdfBox.style.display = 'none';
       printBtns.style.display = 'flex';
       fileBtns.style.display = 'none';
       modal.classList.add('open');
 
       if (rm.autoPrint && pages.length) {
-        setTimeout(() => window.executeIncomingPrint(), 280);
+        setTimeout(() => window.executeIncomingPrint(), 250);
       }
     } else {
       titleEl.textContent = '📥 Incoming File Received!';
       metaEl.innerHTML = `From: <strong style="color:#38bdf8;">${job.from_name}</strong> • ${job.file_name}`;
       const isImg = (job.mime_type || '').startsWith('image/') || String(job.data || '').startsWith('data:image/');
-      if (isImg) {
-        imgEl.src = job.data;
-        imgEl.style.display = 'block';
-        pdfBox.style.display = 'none';
-      } else {
+      if (isImg) { imgEl.src = job.data; imgEl.style.display = 'block'; pdfBox.style.display = 'none'; }
+      else {
         imgEl.style.display = 'none';
         pdfBox.style.display = 'block';
         pdfBox.textContent = `📄 ${job.file_name || 'Document.pdf'} — Ready to open in Tool or Download`;
@@ -664,14 +668,29 @@
   };
 
   async function pollInboxOnce() {
-    if (rm.isPolling || document.hidden || !hasToken() || !rm.acceptRemote || rm.activeIncomingJob) return;
+    if (rm.isPolling || !hasToken() || !rm.acceptRemote || rm.activeIncomingJob) return;
     rm.isPolling = true;
     try {
-      const res = await fetch('/api/remote/inbox');
+      const res = await fetch(`/api/remote/inbox?deviceId=${encodeURIComponent(MY_DEVICE_ID)}`);
       if (res.ok) {
         const data = await res.json();
         if (data?.job && data.job.id) {
-          showIncomingJobModal(data.job);
+          const job = data.job;
+          // Instant live Aadhaar sync (no blocking popup — updates A4 canvas live!)
+          if (job.job_type === 'aadhaar_sync') {
+            await ackJob(job.id);
+            let payload = null;
+            try { payload = JSON.parse(job.data); } catch {}
+            if (payload?.dataUrl && typeof window.receiveSyncedAadhaarCard === 'function') {
+              playChime();
+              await window.receiveSyncedAadhaarCard(payload.sheetIdx || 0, payload.side || 'front', payload.dataUrl);
+            }
+            // Immediately check if BACK or next Aadhaar is already waiting in queue!
+            rm.isPolling = false;
+            setTimeout(pollInboxOnce, 180);
+            return;
+          }
+          showIncomingJobModal(job);
         }
       }
     } catch {}
@@ -691,7 +710,6 @@
       if (!document.hidden) pollInboxOnce();
     });
 
-    // Press Enter to print immediately when Incoming Print Popup is open!
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && rm.activeIncomingJob?.job_type === 'print') {
         if (document.getElementById('remoteIncomingModal')?.classList.contains('open')) {
