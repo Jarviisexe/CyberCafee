@@ -2,14 +2,14 @@
   const POLL_MS = 2000;
   const CONN_STORAGE_KEY = 'docstudio_remote_target_v1';
   const AUTOPRINT_KEY = 'docstudio_remote_autoprint_v1';
-  const DEVICE_ID_KEY = 'docstudio_device_id_v1';
+  const DEVICE_ID_KEY = 'docstudio_tab_device_id_v1';
 
   function getMyDeviceId() {
     try {
-      let id = localStorage.getItem(DEVICE_ID_KEY);
+      let id = sessionStorage.getItem(DEVICE_ID_KEY);
       if (!id) {
         id = 'dev_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
-        localStorage.setItem(DEVICE_ID_KEY, id);
+        sessionStorage.setItem(DEVICE_ID_KEY, id);
       }
       return id;
     } catch {
@@ -117,8 +117,18 @@
   }
 
   function hasToken() {
-    try { return Boolean(localStorage.getItem('docstudio_token')); }
-    catch { return false; }
+    try {
+      if (localStorage.getItem('docstudio_token')) return true;
+    } catch {}
+    return /(?:^|;\s*)docstudio_token=([^;]+)/.test(document.cookie || '');
+  }
+
+  function setSyncPill(text, color) {
+    const b = document.getElementById('aadhaarSyncBadge');
+    if (b) {
+      b.textContent = text;
+      b.style.color = color;
+    }
   }
 
   function injectRemoteUI() {
@@ -183,6 +193,7 @@
                 <input type="checkbox" id="rmAutoPrintCheck" onchange="toggleAutoPrintMode(this.checked)" />
                 ⚡ Auto-open Print Dialog immediately on arrival
               </label>
+              <button type="button" class="mini-btn" style="margin-top:4px;" onclick="forceCheckRemoteInbox()">🔄 Check Incoming Scans / Prints Now</button>
             </div>
 
             <div class="remote-section">
@@ -285,7 +296,7 @@
     } else {
       if (btn) { btn.classList.remove('connected'); btn.textContent = '📡 Remote'; }
       if (bar) bar.classList.remove('show');
-      if (connBox) connBox.textContent = 'Not connected — prints will run on your own PC.';
+      if (connBox) connBox.textContent = 'Not connected — prints will run on your own PC (Same-ID Phone Sync works automatically).';
       if (connActs) connActs.style.display = 'none';
     }
   }
@@ -368,6 +379,11 @@
     window.showToast?.(rm.autoPrint ? '⚡ Auto-Print Dialog Enabled!' : 'Manual Print Popup Enabled');
   };
 
+  window.forceCheckRemoteInbox = async () => {
+    window.showToast?.('🔄 Checking for incoming scans / prints...');
+    await pollInboxOnce();
+  };
+
   async function resolveAndConnect(payload) {
     try {
       const res = await fetch('/api/remote/resolve', {
@@ -406,16 +422,35 @@
     window.showToast?.('Remote Print Disconnected');
   };
 
-  // ---------------- SAME-USER-ID LIVE AADHAAR SYNC (PHONE -> PC!) ----------------
+  // ---------------- LIVE AADHAAR SYNC (PHONE -> SAME-ID PC OR CONNECTED PC!) ----------------
   window.syncAadhaarCardToMyPC = async function (sheetIdx, side, warpedCanvas) {
-    if (!hasToken() || !warpedCanvas) return;
+    if (!warpedCanvas) return;
+    if (!hasToken()) {
+      setSyncPill('Login Req', '#fbbf24');
+      window.showToast?.('⚠️ PC Sync ke liye Login zaroori hai!');
+      return;
+    }
+
+    setSyncPill('📤 Sending...', '#38bdf8');
     try {
-      const dataUrl = warpedCanvas.toDataURL('image/jpeg', 0.88);
-      await fetch('/api/remote/send', {
+      // Compress cleanly to max 1150px (~75KB) for 0.2s instant live sync
+      const sc = Math.min(1, 1150 / Math.max(warpedCanvas.width, warpedCanvas.height));
+      const tmp = document.createElement('canvas');
+      tmp.width = Math.max(100, Math.round(warpedCanvas.width * sc));
+      tmp.height = Math.max(60, Math.round(warpedCanvas.height * sc));
+      const tctx = tmp.getContext('2d');
+      tctx.fillStyle = '#ffffff';
+      tctx.fillRect(0, 0, tmp.width, tmp.height);
+      tctx.drawImage(warpedCanvas, 0, 0, tmp.width, tmp.height);
+      const dataUrl = tmp.toDataURL('image/jpeg', 0.85);
+      tmp.width = 0; tmp.height = 0;
+
+      const targetId = rm.connectedTarget ? rm.connectedTarget.id : 'self';
+      const res = await fetch('/api/remote/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          toUserId: 'self',
+          toUserId: targetId,
           fromDeviceId: MY_DEVICE_ID,
           jobType: 'aadhaar_sync',
           title: `Aadhaar #${sheetIdx + 1} ${side.toUpperCase()}`,
@@ -424,8 +459,23 @@
           data: JSON.stringify({ sheetIdx, side, dataUrl })
         })
       });
+
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !d.ok) {
+        setSyncPill('❌ Err', '#f43f5e');
+        window.showToast?.(`⚠️ PC Sync failed: ${d.error || 'HTTP ' + res.status}`);
+        return;
+      }
+
+      setSyncPill('✅ Synced', '#34d399');
+      window.showToast?.(
+        rm.connectedTarget
+          ? `📡 #${sheetIdx + 1} ${side.toUpperCase()} sent to ${rm.connectedTarget.name}!`
+          : `📡 #${sheetIdx + 1} ${side.toUpperCase()} synced to your PC!`
+      );
     } catch (err) {
-      console.warn('Aadhaar live sync error:', err);
+      setSyncPill('❌ Net Err', '#f43f5e');
+      window.showToast?.('⚠️ PC Sync network error');
     }
   };
 
@@ -675,7 +725,6 @@
         const data = await res.json();
         if (data?.job && data.job.id) {
           const job = data.job;
-          // Instant live Aadhaar sync (no blocking popup — updates A4 canvas live!)
           if (job.job_type === 'aadhaar_sync') {
             await ackJob(job.id);
             let payload = null;
@@ -684,7 +733,6 @@
               playChime();
               await window.receiveSyncedAadhaarCard(payload.sheetIdx || 0, payload.side || 'front', payload.dataUrl);
             }
-            // Immediately check if BACK or next Aadhaar is already waiting in queue!
             rm.isPolling = false;
             setTimeout(pollInboxOnce, 180);
             return;
