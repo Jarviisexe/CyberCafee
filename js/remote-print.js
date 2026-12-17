@@ -1,5 +1,6 @@
 (function () {
-  const POLL_MS = 2000;
+  const POLL_FAST_MS = 600;
+  const POLL_IDLE_MS = 1200;
   const CONN_STORAGE_KEY = 'docstudio_remote_target_v1';
   const AUTOPRINT_KEY = 'docstudio_remote_autoprint_v1';
   const DEVICE_ID_KEY = 'docstudio_tab_device_id_v1';
@@ -19,22 +20,36 @@
 
   const MY_DEVICE_ID = getMyDeviceId();
 
+  function getCachedIsAdmin() {
+    try {
+      const raw = localStorage.getItem('docstudio_user');
+      const u = raw ? JSON.parse(raw) : null;
+      return u?.role === 'admin';
+    } catch {
+      return false;
+    }
+  }
+
   const rm = {
+    isAdmin: getCachedIsAdmin(),
     myCode: '',
     acceptRemote: true,
     autoPrint: false,
     users: [],
     connectedTarget: null,
     activeIncomingJob: null,
-    pollTimer: null,
     isPolling: false,
     origTriggerPrint: null
   };
 
   try {
     rm.autoPrint = localStorage.getItem(AUTOPRINT_KEY) === '1';
-    const savedConn = localStorage.getItem(CONN_STORAGE_KEY);
-    if (savedConn) rm.connectedTarget = JSON.parse(savedConn);
+    if (rm.isAdmin) {
+      const savedConn = localStorage.getItem(CONN_STORAGE_KEY);
+      if (savedConn) rm.connectedTarget = JSON.parse(savedConn);
+    } else {
+      localStorage.removeItem(CONN_STORAGE_KEY);
+    }
   } catch {}
 
   const style = document.createElement('style');
@@ -117,18 +132,13 @@
   }
 
   function hasToken() {
-    try {
-      if (localStorage.getItem('docstudio_token')) return true;
-    } catch {}
+    try { if (localStorage.getItem('docstudio_token')) return true; } catch {}
     return /(?:^|;\s*)docstudio_token=([^;]+)/.test(document.cookie || '');
   }
 
   function setSyncPill(text, color) {
     const b = document.getElementById('aadhaarSyncBadge');
-    if (b) {
-      b.textContent = text;
-      b.style.color = color;
-    }
+    if (b) { b.textContent = text; b.style.color = color; }
   }
 
   function injectRemoteUI() {
@@ -187,7 +197,7 @@
               </div>
               <label class="checkbox-row" style="margin-top:4px;">
                 <input type="checkbox" id="rmAcceptCheck" checked onchange="toggleAcceptRemote(this.checked)" />
-                🟢 Allow receiving Remote Prints &amp; Phone Scans on this PC
+                🟢 Allow receiving Admin Remote Prints &amp; My Phone Scans
               </label>
               <label class="checkbox-row" style="margin-top:2px;">
                 <input type="checkbox" id="rmAutoPrintCheck" onchange="toggleAutoPrintMode(this.checked)" />
@@ -196,26 +206,32 @@
               <button type="button" class="mini-btn" style="margin-top:4px;" onclick="forceCheckRemoteInbox()">🔄 Check Incoming Scans / Prints Now</button>
             </div>
 
-            <div class="remote-section">
-              <div class="remote-section-title">Connect to Another User's Printer PC</div>
-              <div id="rmAdminUserSelectWrap" style="display:none;">
-                <div class="input-row" style="margin-top:0;">
-                  <select id="rmAdminUserSelect" class="select-input"></select>
-                  <button type="button" class="btn-main btn-primary" style="padding:9px 14px;white-space:nowrap;" onclick="connectRemoteByAdminSelect()">Connect</button>
-                </div>
-                <div style="text-align:center;font-size:0.72rem;color:#64748b;margin:6px 0 2px;">— OR enter 6-Digit Pair Code —</div>
-              </div>
+            <!-- ADMIN-ONLY CONNECT SECTION (Hidden for regular users!) -->
+            <div class="remote-section" id="rmAdminConnectSection" style="display:none;">
+              <div class="remote-section-title" style="color:#fde047;">🛡️ Admin Remote Print Control</div>
               <div class="input-row" style="margin-top:0;">
-                <input type="text" id="rmPairCodeInput" class="text-input" inputmode="numeric" maxlength="6" placeholder="Enter 6-digit code (e.g. 482915)" onkeydown="if(event.key==='Enter') connectRemoteByCode()" />
+                <select id="rmAdminUserSelect" class="select-input"></select>
+                <button type="button" class="btn-main btn-primary" style="padding:9px 14px;white-space:nowrap;" onclick="connectRemoteByAdminSelect()">Connect</button>
+              </div>
+              <div style="text-align:center;font-size:0.72rem;color:#64748b;margin:4px 0;">— OR enter User's 6-Digit Pair Code —</div>
+              <div class="input-row" style="margin-top:0;">
+                <input type="text" id="rmPairCodeInput" class="text-input" inputmode="numeric" maxlength="6" placeholder="Enter 6-digit code" onkeydown="if(event.key==='Enter') connectRemoteByCode()" />
                 <button type="button" class="btn-main btn-success" style="padding:9px 14px;white-space:nowrap;" onclick="connectRemoteByCode()">🔗 Connect</button>
               </div>
               <div id="rmConnStatusBox" style="font-size:0.78rem;color:#94a3b8;font-weight:600;"></div>
             </div>
 
+            <!-- USER-ONLY INFO BOX (Confirms user prints ONLY locally on their own system!) -->
+            <div class="remote-section" id="rmUserOnlyNotice" style="display:none;border-color:rgba(56,189,248,0.28);">
+              <div style="font-size:0.79rem;color:#cbd5e1;line-height:1.45;">
+                🔒 <b>User Print Mode:</b> Aap jo bhi print karoge wo sirf aapke apne system par hi niklega. Admin jab chahe is code se aapke printer par help/print bhej sakta hai.
+              </div>
+            </div>
+
             <div class="remote-section" id="rmConnectedActions" style="display:none;border-color:rgba(52,211,153,0.45);">
-              <div class="remote-section-title" style="color:#34d399;">Active Remote Session</div>
+              <div class="remote-section-title" style="color:#34d399;">Active Admin Remote Session</div>
               <div style="font-size:0.82rem;color:#e2e8f0;line-height:1.45;">
-                Ab aap jo bhi tool (<b>Passport, Aadhaar, Card Print, Multi-Page, PDF Editor</b>) use karke <b>🖨️ Print</b> dabaoge, wo seedha connected user ke screen par khulega!
+                Ab aap jo bhi tool (<b>Passport, Aadhaar, Card Print, Multi-Page, PDF Editor</b>) use karke <b>🖨️ Print</b> dabaoge, wo seedha connected user ke PC par khulega!
               </div>
               <div class="action-bar" style="margin-top:4px;">
                 <button type="button" class="btn-main btn-primary" onclick="document.getElementById('rmQuickFileInput').click()">📤 Send Photo / PDF</button>
@@ -273,57 +289,73 @@
   }
 
   function syncRemoteNavUI() {
+    rm.isAdmin = getCachedIsAdmin() || rm.isAdmin;
+    // Enforce strict Admin-only outbound connection rule
+    if (!rm.isAdmin && rm.connectedTarget) {
+      rm.connectedTarget = null;
+      try { localStorage.removeItem(CONN_STORAGE_KEY); } catch {}
+    }
+
     const btn = document.getElementById('navRemoteBtn');
     const bar = document.getElementById('remoteLiveBar');
     const barTxt = document.getElementById('remoteLiveBarText');
     const connBox = document.getElementById('rmConnStatusBox');
     const connActs = document.getElementById('rmConnectedActions');
+    const adminSec = document.getElementById('rmAdminConnectSection');
+    const userNotice = document.getElementById('rmUserOnlyNotice');
     const autoCb = document.getElementById('rmAutoPrintCheck');
     const accCb = document.getElementById('rmAcceptCheck');
 
     if (autoCb) autoCb.checked = rm.autoPrint;
     if (accCb) accCb.checked = rm.acceptRemote;
+    if (adminSec) adminSec.style.display = rm.isAdmin ? 'flex' : 'none';
+    if (userNotice) userNotice.style.display = rm.isAdmin ? 'none' : 'flex';
 
-    if (rm.connectedTarget) {
+    if (rm.isAdmin && rm.connectedTarget) {
       const shortName = (rm.connectedTarget.name || 'User').split(' ')[0];
       if (btn) { btn.classList.add('connected'); btn.textContent = `📡 → ${shortName}`; }
       if (bar) bar.classList.add('show');
       if (barTxt) {
-        barTxt.textContent = `📡 Remote Mode ON → Connected to ${rm.connectedTarget.name} (${rm.connectedTarget.identifier}) • Pressing Print sends straight to their screen!`;
+        barTxt.textContent = `🛡️ Admin Remote ON → Connected to ${rm.connectedTarget.name} (${rm.connectedTarget.identifier}) • Pressing Print sends straight to their PC!`;
       }
       if (connBox) connBox.innerHTML = `<span style="color:#34d399;">✅ Connected to <b>${rm.connectedTarget.name}</b></span>`;
       if (connActs) connActs.style.display = 'flex';
     } else {
       if (btn) { btn.classList.remove('connected'); btn.textContent = '📡 Remote'; }
       if (bar) bar.classList.remove('show');
-      if (connBox) connBox.textContent = 'Not connected — prints will run on your own PC (Same-ID Phone Sync works automatically).';
+      if (connBox) connBox.textContent = 'Not connected — prints will run on your own PC.';
       if (connActs) connActs.style.display = 'none';
     }
   }
 
   async function loadRemoteStatus() {
-    if (!hasToken()) return;
+    if (!hasToken()) {
+      rm.isAdmin = false;
+      rm.connectedTarget = null;
+      syncRemoteNavUI();
+      return;
+    }
     try {
       const res = await fetch('/api/remote/status');
       if (!res.ok) return;
       const data = await res.json();
+      rm.isAdmin = Boolean(data.isAdmin);
       rm.myCode = data.pairCode || '';
       rm.acceptRemote = data.acceptRemote !== false;
       rm.users = Array.isArray(data.users) ? data.users : [];
 
+      if (!rm.isAdmin) {
+        rm.connectedTarget = null;
+        try { localStorage.removeItem(CONN_STORAGE_KEY); } catch {}
+      }
+
       const codeEl = document.getElementById('rmMyCodeVal');
       if (codeEl) codeEl.textContent = rm.myCode || '------';
 
-      const adminWrap = document.getElementById('rmAdminUserSelectWrap');
       const sel = document.getElementById('rmAdminUserSelect');
-      if (adminWrap && sel) {
-        if (rm.users.length) {
-          adminWrap.style.display = 'block';
-          sel.innerHTML = `<option value="">-- Select User (Admin Direct) --</option>` +
-            rm.users.map((u) => `<option value="${u.id}">${u.name} (${u.identifier}) ${u.accept_remote ? '🟢' : '⚪'}</option>`).join('');
-        } else {
-          adminWrap.style.display = 'none';
-        }
+      if (sel && rm.isAdmin) {
+        sel.innerHTML = `<option value="">-- Select User (Admin Direct) --</option>` +
+          rm.users.map((u) => `<option value="${u.id}">${u.name} (${u.identifier}) ${u.accept_remote ? '🟢' : '⚪'}</option>`).join('');
       }
       syncRemoteNavUI();
     } catch {}
@@ -385,6 +417,10 @@
   };
 
   async function resolveAndConnect(payload) {
+    if (!rm.isAdmin) {
+      alert('Only Admin can connect to another user.');
+      return;
+    }
     try {
       const res = await fetch('/api/remote/resolve', {
         method: 'POST',
@@ -422,7 +458,7 @@
     window.showToast?.('Remote Print Disconnected');
   };
 
-  // ---------------- LIVE AADHAAR SYNC (PHONE -> SAME-ID PC OR CONNECTED PC!) ----------------
+  // ---------------- TURBO PHONE -> PC AADHAAR SYNC (SINGLE SHOT <75KB!) ----------------
   window.syncAadhaarCardToMyPC = async function (sheetIdx, side, warpedCanvas) {
     if (!warpedCanvas) return;
     if (!hasToken()) {
@@ -431,10 +467,11 @@
       return;
     }
 
-    setSyncPill('📤 Sending...', '#38bdf8');
+    const t0 = performance.now();
+    setSyncPill('⚡ Syncing...', '#38bdf8');
     try {
-      // Compress cleanly to max 1150px (~75KB) for 0.2s instant live sync
-      const sc = Math.min(1, 1150 / Math.max(warpedCanvas.width, warpedCanvas.height));
+      // 950px JPEG @ 0.80 (~45-70KB): fits in 1 single inline_data row (0 chunk queries!)
+      const sc = Math.min(1, 950 / Math.max(warpedCanvas.width, warpedCanvas.height));
       const tmp = document.createElement('canvas');
       tmp.width = Math.max(100, Math.round(warpedCanvas.width * sc));
       tmp.height = Math.max(60, Math.round(warpedCanvas.height * sc));
@@ -442,10 +479,11 @@
       tctx.fillStyle = '#ffffff';
       tctx.fillRect(0, 0, tmp.width, tmp.height);
       tctx.drawImage(warpedCanvas, 0, 0, tmp.width, tmp.height);
-      const dataUrl = tmp.toDataURL('image/jpeg', 0.85);
+      const dataUrl = tmp.toDataURL('image/jpeg', 0.80);
       tmp.width = 0; tmp.height = 0;
 
-      const targetId = rm.connectedTarget ? rm.connectedTarget.id : 'self';
+      // Normal users ONLY sync to their OWN User ID ('self'); ONLY Admin can also target a connected user!
+      const targetId = (rm.isAdmin && rm.connectedTarget) ? rm.connectedTarget.id : 'self';
       const res = await fetch('/api/remote/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -467,19 +505,20 @@
         return;
       }
 
-      setSyncPill('✅ Synced', '#34d399');
+      const ms = Math.round(performance.now() - t0);
+      setSyncPill(`✅ ${ms}ms`, '#34d399');
       window.showToast?.(
-        rm.connectedTarget
-          ? `📡 #${sheetIdx + 1} ${side.toUpperCase()} sent to ${rm.connectedTarget.name}!`
-          : `📡 #${sheetIdx + 1} ${side.toUpperCase()} synced to your PC!`
+        (rm.isAdmin && rm.connectedTarget)
+          ? `📡 #${sheetIdx + 1} ${side.toUpperCase()} sent to ${rm.connectedTarget.name} (${ms}ms)!`
+          : `⚡ #${sheetIdx + 1} ${side.toUpperCase()} synced to PC (${ms}ms)!`
       );
-    } catch (err) {
+    } catch {
       setSyncPill('❌ Net Err', '#f43f5e');
       window.showToast?.('⚠️ PC Sync network error');
     }
   };
 
-  // ---------------- SEND REMOTE PRINT & RAW FILES ----------------
+  // ---------------- REMOTE PRINT & RAW FILE SENDING (ADMIN-ONLY) ----------------
   async function compressPageDataUrl(srcUrl) {
     if (srcUrl.startsWith('data:image/jpeg') && srcUrl.length < 480000) return srcUrl;
     const img = await loadImageFromSrc(srcUrl);
@@ -498,7 +537,7 @@
   }
 
   async function sendRemotePrintJob(dataUrlArray) {
-    if (!rm.connectedTarget) return;
+    if (!rm.isAdmin || !rm.connectedTarget) return;
     const target = rm.connectedTarget;
     const toolLabel = document.getElementById('activeToolTitle')?.textContent || 'Document';
 
@@ -510,7 +549,7 @@
         window.setProgress?.(true, `📡 Preparing page ${i + 1}/${dataUrlArray.length}...`, 30 + Math.round(((i + 1) / dataUrlArray.length) * 35));
       }
 
-      window.setProgress?.(true, `📡 Delivering to ${target.name}'s screen...`, 80);
+      window.setProgress?.(true, `📡 Delivering to ${target.name}'s PC...`, 80);
       const res = await fetch('/api/remote/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -527,7 +566,7 @@
 
       const d = await res.json().catch(() => ({}));
       if (!res.ok || !d.ok) return alert(d.error || 'Failed to send print.');
-      window.showToast?.(`✅ Print sent to ${target.name}'s screen!`);
+      window.showToast?.(`✅ Print sent to ${target.name}'s PC!`);
     } catch (err) {
       alert('Remote Print send failed: ' + (err.message || 'Network error'));
     } finally {
@@ -536,7 +575,7 @@
   }
 
   async function sendRawFileToConnected(file, inputEl) {
-    if (!rm.connectedTarget || !file) { if (inputEl) inputEl.value = ''; return; }
+    if (!rm.isAdmin || !rm.connectedTarget || !file) { if (inputEl) inputEl.value = ''; return; }
     if (file.size > 5.5 * 1024 * 1024) {
       if (inputEl) inputEl.value = '';
       return alert('File too large for remote transfer (max 5.5 MB).');
@@ -582,7 +621,8 @@
     if (typeof window.triggerPrint !== 'function' || window.triggerPrint._remoteHooked) return;
     rm.origTriggerPrint = window.triggerPrint;
     const wrapped = function (dataUrlArray) {
-      if (rm.connectedTarget && hasToken()) {
+      // ONLY Admin connected to a user routes prints remotely; regular users ALWAYS print locally!
+      if (rm.isAdmin && rm.connectedTarget && hasToken()) {
         sendRemotePrintJob(dataUrlArray);
         return;
       }
@@ -592,7 +632,7 @@
     window.triggerPrint = wrapped;
   }
 
-  // ---------------- LIVE RECEIVER POLLING ----------------
+  // ---------------- LIVE RECEIVER ADAPTIVE FAST POLLING ----------------
   async function ackJob(jobId) {
     try {
       await fetch('/api/remote/ack', {
@@ -631,7 +671,7 @@
       modal.classList.add('open');
 
       if (rm.autoPrint && pages.length) {
-        setTimeout(() => window.executeIncomingPrint(), 250);
+        setTimeout(() => window.executeIncomingPrint(), 180);
       }
     } else {
       titleEl.textContent = '📥 Incoming File Received!';
@@ -716,8 +756,24 @@
     document.getElementById('remoteIncomingModal')?.classList.remove('open');
   };
 
+  function getPollDelay() {
+    const onAadhaar = document.getElementById('aadhaarTab')?.classList.contains('active');
+    return (onAadhaar || (rm.isAdmin && rm.connectedTarget)) ? POLL_FAST_MS : POLL_IDLE_MS;
+  }
+
+  let _nextPollTimer = null;
+  function scheduleNextPoll(delayMs = null) {
+    clearTimeout(_nextPollTimer);
+    _nextPollTimer = setTimeout(pollInboxOnce, delayMs !== null ? delayMs : getPollDelay());
+  }
+
   async function pollInboxOnce() {
-    if (rm.isPolling || !hasToken() || !rm.acceptRemote || rm.activeIncomingJob) return;
+    if (rm.isPolling) return;
+    if (!hasToken() || !rm.acceptRemote || rm.activeIncomingJob) {
+      scheduleNextPoll(POLL_IDLE_MS);
+      return;
+    }
+
     rm.isPolling = true;
     try {
       const res = await fetch(`/api/remote/inbox?deviceId=${encodeURIComponent(MY_DEVICE_ID)}`);
@@ -726,7 +782,6 @@
         if (data?.job && data.job.id) {
           const job = data.job;
           if (job.job_type === 'aadhaar_sync') {
-            await ackJob(job.id);
             let payload = null;
             try { payload = JSON.parse(job.data); } catch {}
             if (payload?.dataUrl && typeof window.receiveSyncedAadhaarCard === 'function') {
@@ -734,7 +789,7 @@
               await window.receiveSyncedAadhaarCard(payload.sheetIdx || 0, payload.side || 'front', payload.dataUrl);
             }
             rm.isPolling = false;
-            setTimeout(pollInboxOnce, 180);
+            scheduleNextPoll(80); // Immediately check if BACK card is already waiting!
             return;
           }
           showIncomingJobModal(job);
@@ -744,6 +799,7 @@
     finally {
       rm.isPolling = false;
     }
+    scheduleNextPoll();
   }
 
   function startRemoteDesk() {
@@ -751,10 +807,19 @@
     hookTriggerPrint();
     if (hasToken()) loadRemoteStatus();
 
-    clearInterval(rm.pollTimer);
-    rm.pollTimer = setInterval(pollInboxOnce, POLL_MS);
+    scheduleNextPoll(400);
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) pollInboxOnce();
+      if (!document.hidden) {
+        loadRemoteStatus();
+        pollInboxOnce();
+      }
+    });
+
+    // Re-check role whenever user signs in/out without page reload
+    window.addEventListener('click', (e) => {
+      if (e.target.closest('#authSubmitBtn, #navAuthBtn')) {
+        setTimeout(() => { loadRemoteStatus(); }, 700);
+      }
     });
 
     window.addEventListener('keydown', (e) => {
@@ -768,8 +833,8 @@
   }
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => setTimeout(startRemoteDesk, 250));
+    document.addEventListener('DOMContentLoaded', () => setTimeout(startRemoteDesk, 200));
   } else {
-    setTimeout(startRemoteDesk, 250);
+    setTimeout(startRemoteDesk, 200);
   }
 })();
