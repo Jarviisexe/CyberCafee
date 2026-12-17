@@ -1,3 +1,102 @@
+import { DurableObject } from "cloudflare:workers";
+
+// ---------------- REAL-TIME WEBSOCKET HUB (CLOUDFLARE DURABLE OBJECT) ----------------
+export class RemoteHub extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    try {
+      this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+    } catch {}
+  }
+
+  async fetch(request) {
+    // 1. Internal HTTP-to-WebSocket instant push (called by Worker when Admin sends Print/File)
+    if (request.headers.get("Upgrade") !== "websocket") {
+      if (request.method === "POST") {
+        const msgStr = await request.text();
+        let parsed = {};
+        try { parsed = JSON.parse(msgStr); } catch {}
+        const senderDev = parsed.from_device_id || "";
+        let sent = 0;
+
+        for (const ws of this.ctx.getWebSockets()) {
+          const att = ws.deserializeAttachment() || {};
+          if (senderDev && att.deviceId === senderDev) continue;
+          try {
+            ws.send(msgStr);
+            sent++;
+          } catch {}
+        }
+        return Response.json({ ok: true, sent });
+      }
+      return new Response("Expected WebSocket", { status: 426 });
+    }
+
+    // 2. Accept live WebSocket from Phone or PC
+    const url = new URL(request.url);
+    const deviceId = (url.searchParams.get("deviceId") || "").slice(0, 64);
+    const userId = parseInt(url.searchParams.get("userId") || "0", 10);
+    const userName = (url.searchParams.get("userName") || "User").slice(0, 60);
+    const role = url.searchParams.get("role") === "admin" ? "admin" : "user";
+
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair);
+    this.ctx.acceptWebSocket(server);
+    server.serializeAttachment({ deviceId, userId, userName, role });
+
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async webSocketMessage(ws, message) {
+    const str = typeof message === "string" ? message : new TextDecoder().decode(message);
+    if (str === "ping") {
+      try { ws.send("pong"); } catch {}
+      return;
+    }
+
+    let payload;
+    try { payload = JSON.parse(str); } catch { return; }
+
+    const att = ws.deserializeAttachment() || {};
+
+    // Ultra-fast direct WebSocket Aadhaar Sync (Phone -> PC on Same User ID in ~30ms!)
+    if (payload.type === "aadhaar_sync") {
+      const targetSelf = !payload.toUserId || payload.toUserId === "self" || Number(payload.toUserId) === att.userId;
+      if (!targetSelf) {
+        // Cross-user direct routing only allowed for Admin via HTTP /api/remote/send
+        try { ws.send(JSON.stringify({ type: "ack_sync", seq: payload.seq || 0, delivered: 0 })); } catch {}
+        return;
+      }
+
+      const outMsg = JSON.stringify({
+        job_type: "aadhaar_sync",
+        from_name: att.userName || "Phone",
+        from_device_id: att.deviceId || "",
+        data: payload.data
+      });
+
+      let delivered = 0;
+      for (const peer of this.ctx.getWebSockets()) {
+        if (peer === ws) continue;
+        const pAtt = peer.deserializeAttachment() || {};
+        if (att.deviceId && pAtt.deviceId === att.deviceId) continue;
+        try {
+          peer.send(outMsg);
+          delivered++;
+        } catch {}
+      }
+
+      try {
+        ws.send(JSON.stringify({ type: "ack_sync", seq: payload.seq || 0, delivered }));
+      } catch {}
+    }
+  }
+
+  async webSocketClose(ws, code, reason) {
+    try { ws.close(code, reason); } catch {}
+  }
+}
+
 const TOOL_DECLARATIONS = [
   {
     name: "open_tool",
@@ -280,6 +379,21 @@ async function cleanupOldRemoteJobs(db) {
   } catch {}
 }
 
+async function pushToUserWebSocket(env, targetUserId, payloadObj) {
+  if (!env.REMOTE_HUB) return 0;
+  try {
+    const stub = env.REMOTE_HUB.get(env.REMOTE_HUB.idFromName(`user:${targetUserId}`));
+    const res = await stub.fetch("https://remote-hub/push", {
+      method: "POST",
+      body: JSON.stringify(payloadObj)
+    });
+    const d = await res.json().catch(() => ({}));
+    return Number(d.sent || 0);
+  } catch {
+    return 0;
+  }
+}
+
 function normalizeIdentifier(raw) {
   let s = (raw || "").toString().trim().toLowerCase().replace(/\s+/g, "");
   if (!s) return "";
@@ -353,7 +467,12 @@ function extractRequestToken(request) {
   if (auth.startsWith("Bearer ")) return auth.slice(7).trim();
   const cookie = request.headers.get("Cookie") || "";
   const match = cookie.match(/(?:^|;\s*)docstudio_token=([^;]+)/);
-  return match ? decodeURIComponent(match[1]) : "";
+  if (match) return decodeURIComponent(match[1]);
+  const url = new URL(request.url);
+  if (url.pathname === "/api/remote/ws") {
+    return (url.searchParams.get("token") || "").trim();
+  }
+  return "";
 }
 
 async function getAuthContext(request, env) {
@@ -633,6 +752,25 @@ export default {
       }
 
       try {
+        // ---- REAL-TIME WEBSOCKET ENDPOINT (INSTANT 0.04s SYNC & PRINT!) ----
+        if (path === "/api/remote/ws") {
+          if (request.headers.get("Upgrade") !== "websocket") {
+            return new Response("Expected WebSocket", { status: 426 });
+          }
+          const auth = await getAuthContext(request, env);
+          if (!auth.user || !env.REMOTE_HUB) {
+            return new Response("Unauthorized or WS disabled", { status: auth.user ? 503 : 401 });
+          }
+          const deviceId = url.searchParams.get("deviceId") || "";
+          const stub = env.REMOTE_HUB.get(env.REMOTE_HUB.idFromName(`user:${auth.user.id}`));
+          const forwardUrl = new URL(request.url);
+          forwardUrl.searchParams.set("userId", String(auth.user.id));
+          forwardUrl.searchParams.set("userName", auth.user.name);
+          forwardUrl.searchParams.set("role", auth.user.role);
+          forwardUrl.searchParams.set("deviceId", deviceId);
+          return stub.fetch(new Request(forwardUrl.toString(), request));
+        }
+
         if (path === "/api/public/bootstrap" && request.method === "GET") {
           if (!env.DB) return Response.json({ links: [], requireLogin: true, hasAdmin: false, notice: "", alertNotice: { enabled: false }, user: null });
           await ensureSchema(env.DB);
@@ -697,7 +835,7 @@ export default {
           }
         }
 
-        // ---- ULTRA-FAST REMOTE DESK (STRICT ADMIN-ONLY CROSS-USER CONTROL + SAME-ID PHONE SYNC) ----
+        // ---- REMOTE DESK (HYBRID WEBSOCKET INSTANT + D1 BACKUP) ----
         if (path.startsWith("/api/remote/")) {
           const auth = await getAuthContext(request, env);
           if (!auth.user || !env.DB) {
@@ -722,6 +860,7 @@ export default {
               isAdmin,
               pairCode: rc.pair_code,
               acceptRemote: rc.accept_remote !== 0,
+              hasWs: Boolean(env.REMOTE_HUB),
               users
             });
           }
@@ -739,7 +878,6 @@ export default {
             return Response.json({ ok: true, pairCode: rc.pair_code, acceptRemote: accept === 1 });
           }
 
-          // STRICT RULE: ONLY Admin can connect to another user's system!
           if (path === "/api/remote/resolve" && request.method === "POST") {
             if (auth.user.role !== "admin") {
               return Response.json({ error: "Only Admin can connect to another user's system." }, { status: 403 });
@@ -778,12 +916,9 @@ export default {
             if (!toUserId || !rawData) {
               return Response.json({ error: "Target user and data required." }, { status: 400 });
             }
-
-            // STRICT RULE: Non-admin users can NEVER send prints/files to Admin or any other user!
             if (toUserId !== auth.user.id && auth.user.role !== "admin") {
               return Response.json({ error: "Only Admin can send Remote Prints to another user." }, { status: 403 });
             }
-
             if (rawData.length > 8500000) {
               return Response.json({ error: "Payload too large (max ~6 MB)." }, { status: 413 });
             }
@@ -797,57 +932,62 @@ export default {
 
             const allowedTypes = new Set(["print", "file", "aadhaar_sync"]);
             const jobType = allowedTypes.has(body.jobType) ? body.jobType : "print";
-            const now = new Date().toISOString();
+            const title = String(body.title || "Remote Job").slice(0, 120);
+            const fileName = String(body.fileName || "remote-file.jpg").slice(0, 120);
+            const mimeType = String(body.mimeType || "application/json").slice(0, 80);
 
-            // FAST SINGLE-SHOT PATH: payloads <= 260 KB go directly into inline_data (0 extra chunk queries!)
+            // 1. Try instant WebSocket direct push if payload <= 700 KB (0ms wait on receiver!)
+            if (env.REMOTE_HUB && rawData.length <= 700000) {
+              const wsSent = await pushToUserWebSocket(env, toUserId, {
+                id: 0,
+                from_name: auth.user.name,
+                from_device_id: fromDeviceId,
+                job_type: jobType,
+                title,
+                file_name: fileName,
+                mime_type: mimeType,
+                data: rawData
+              });
+              if (wsSent > 0) {
+                if (jobType !== "aadhaar_sync") {
+                  const lp = logUsage(env.DB, auth.user, "remote", jobType === "file" ? "send_file" : "remote_print", 0, `to #${toUserId}`);
+                  if (ctx?.waitUntil) ctx.waitUntil(lp);
+                }
+                return Response.json({ ok: true, instantWs: true });
+              }
+            }
+
+            // 2. D1 storage (used when receiver offline OR payload > 700 KB) + wake_poll ping!
+            const now = new Date().toISOString();
+            let jobId = 0;
+
             if (rawData.length <= 260000) {
               const ins = await env.DB.prepare(
                 "INSERT INTO remote_jobs (from_user_id, from_name, from_device_id, to_user_id, job_type, title, file_name, mime_type, inline_data, total_chunks, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'pending', ?)"
-              ).bind(
-                auth.user.id,
-                auth.user.name,
-                fromDeviceId,
-                toUserId,
-                jobType,
-                String(body.title || "Remote Job").slice(0, 120),
-                String(body.fileName || "remote-file.jpg").slice(0, 120),
-                String(body.mimeType || "application/json").slice(0, 80),
-                rawData,
-                now
-              ).run();
+              ).bind(auth.user.id, auth.user.name, fromDeviceId, toUserId, jobType, title, fileName, mimeType, rawData, now).run();
+              jobId = ins.meta?.last_row_id;
+            } else {
+              const CHUNK_SIZE = 220000;
+              const totalChunks = Math.ceil(rawData.length / CHUNK_SIZE);
+              const ins = await env.DB.prepare(
+                "INSERT INTO remote_jobs (from_user_id, from_name, from_device_id, to_user_id, job_type, title, file_name, mime_type, inline_data, total_chunks, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, 'pending', ?)"
+              ).bind(auth.user.id, auth.user.name, fromDeviceId, toUserId, jobType, title, fileName, mimeType, totalChunks, now).run();
+              jobId = ins.meta?.last_row_id;
 
-              if (ctx?.waitUntil) ctx.waitUntil(cleanupOldRemoteJobs(env.DB));
-              return Response.json({ ok: true, jobId: ins.meta?.last_row_id });
+              const stmts = [];
+              for (let i = 0; i < totalChunks; i++) {
+                stmts.push(
+                  env.DB.prepare("INSERT INTO remote_chunks (job_id, chunk_idx, chunk_data) VALUES (?, ?, ?)")
+                    .bind(jobId, i, rawData.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE))
+                );
+              }
+              if (stmts.length) await dbBatchSafe(env.DB, stmts);
             }
 
-            // Multi-chunk path for large multi-page print sheets
-            const CHUNK_SIZE = 220000;
-            const totalChunks = Math.ceil(rawData.length / CHUNK_SIZE);
-            const ins = await env.DB.prepare(
-              "INSERT INTO remote_jobs (from_user_id, from_name, from_device_id, to_user_id, job_type, title, file_name, mime_type, inline_data, total_chunks, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, 'pending', ?)"
-            ).bind(
-              auth.user.id,
-              auth.user.name,
-              fromDeviceId,
-              toUserId,
-              jobType,
-              String(body.title || "Remote Job").slice(0, 120),
-              String(body.fileName || "remote-file.jpg").slice(0, 120),
-              String(body.mimeType || "application/json").slice(0, 80),
-              totalChunks,
-              now
-            ).run();
-
-            const jobId = ins.meta?.last_row_id;
-            const stmts = [];
-            for (let i = 0; i < totalChunks; i++) {
-              stmts.push(
-                env.DB.prepare("INSERT INTO remote_chunks (job_id, chunk_idx, chunk_data) VALUES (?, ?, ?)")
-                  .bind(jobId, i, rawData.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE))
-              );
+            if (env.REMOTE_HUB) {
+              const wp = pushToUserWebSocket(env, toUserId, { job_type: "wake_poll", from_device_id: fromDeviceId });
+              if (ctx?.waitUntil) ctx.waitUntil(wp);
             }
-            if (stmts.length) await dbBatchSafe(env.DB, stmts);
-
             if (jobType !== "aadhaar_sync") {
               const lp = logUsage(env.DB, auth.user, "remote", jobType === "file" ? "send_file" : "remote_print", 0, `to #${toUserId}`);
               if (ctx?.waitUntil) ctx.waitUntil(lp);
@@ -872,7 +1012,6 @@ export default {
               fullData = (chRes.results || []).map((c) => c.chunk_data).join("");
             }
 
-            // Instant Auto-Ack for aadhaar_sync so PC receives next card with 0 extra roundtrip!
             if (job.job_type === "aadhaar_sync") {
               await env.DB.prepare("UPDATE remote_jobs SET status = 'done' WHERE id = ?").bind(job.id).run();
               if (job.total_chunks > 0 && ctx?.waitUntil) {
