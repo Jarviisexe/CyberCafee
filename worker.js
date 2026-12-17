@@ -475,85 +475,31 @@ function extractRequestToken(request) {
   return "";
 }
 
-async function getAuthContext(request, env) {
-  const token = extractRequestToken(request);
-  if (!token) return { user: null, tokenSent: false, tokenInvalid: false };
-  const payload = await verifyToken(token, env);
-  if (!payload || !payload.uid || !env.DB) return { user: null, tokenSent: true, tokenInvalid: true };
-  await ensureSchema(env.DB);
-  const user = await env.DB.prepare(
-    "SELECT id, name, identifier, role, status, photos_count, last_active, created_at FROM users WHERE id = ?"
-  ).bind(payload.uid).first();
-  if (!user || user.status === "blocked") return { user: null, tokenSent: true, tokenInvalid: true };
-  return { user, tokenSent: true, tokenInvalid: false };
+async function callGeminiOcr(apiKey, image) {
+  const prompt = `Extract ALL readable text and structured fields from this document/image accurately (supporting BOTH Hindi Devanagari and English).
+Return ONLY valid JSON with these exact keys (use "" if not found):
+{
+  "doc_type": "e.g. Aadhaar Card / PAN Card / Voter ID / Marksheet / Ration Card / Document",
+  "name": "Name in English (if printed)",
+  "name_hindi": "Name in Hindi Devanagari (if printed, exact as shown)",
+  "father_or_husband_name": "Father/Husband/C/O name in English (if printed)",
+  "father_or_husband_name_hindi": "Father/Husband/C/O name in Hindi Devanagari (if printed)",
+  "dob": "",
+  "gender": "",
+  "id_number": "",
+  "mobile": "",
+  "pincode": "",
+  "address": "Complete Address in English ONLY (if printed)",
+  "address_hindi": "Complete Address in Hindi Devanagari ONLY (exact word-for-word as printed after पता:, without translating)",
+  "full_text": "complete extracted text line by line preserving both Hindi and English"
 }
 
-async function isLoginRequired(db) {
-  if (!db) return true;
-  await ensureSchema(db);
-  const row = await db.prepare("SELECT value FROM settings WHERE key = ?").bind(LOCK_KEY).first();
-  return row ? row.value !== "0" : true;
-}
-
-async function getAlertNotice(db) {
-  const empty = { enabled: false, title: "", message: "", type: "info", version: 0 };
-  if (!db) return empty;
-  await ensureSchema(db);
-  const row = await db.prepare("SELECT value FROM settings WHERE key = 'alert_notice'").first();
-  if (!row || !row.value) return empty;
-  try {
-    return { ...empty, ...JSON.parse(row.value) };
-  } catch {
-    return empty;
-  }
-}
-
-// ---------------- GEMINI CALLS ----------------
-async function callGeminiAgent(apiKey, contents, appContext) {
-  const models = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
-  let lastError = "Gemini request failed";
-
-  for (const model of models) {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: buildSystemPrompt(appContext) }] },
-        tools: [{ functionDeclarations: TOOL_DECLARATIONS }],
-        contents
-      })
-    });
-
-    const data = await res.json().catch(() => ({}));
-    const candidateContent = data?.candidates?.[0]?.content;
-    if (res.ok && candidateContent?.parts) {
-      const functionCalls = [];
-      let text = "";
-      for (const part of candidateContent.parts) {
-        if (part.functionCall) functionCalls.push(part.functionCall);
-        else if (part.text) text += part.text;
-      }
-      return { ok: true, text: text.trim(), functionCalls, modelContent: candidateContent, model };
-    }
-
-    lastError = data?.error?.message || `HTTP ${res.status}`;
-    if (res.status !== 404 && res.status !== 503) break;
-  }
-  return { ok: false, error: lastError };
-}
-
-async function callGeminiExtractFaceBox(apiKey, image) {
-  const models = ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash"];
-  let lastError = "Portrait detection failed";
-
-  const prompt = `Find the printed portrait photograph of the person on this Aadhaar card, PAN card, Voter ID, Marksheet, or document (works on PDFs, color photos, and B&W photocopies).
-If the person's photo appears twice (like on a full e-Aadhaar PDF page), choose the LARGER, clearer portrait photo.
-Return ONLY valid JSON:
-{"found":true,"top_edge":"top","box_2d":[ymin,xmin,ymax,xmax]}
 Rules:
-- "box_2d": [ymin, xmin, ymax, xmax] integers in 0..1000 scale (y=0 top, y=1000 bottom, x=0 left, x=1000 right) tightly enclosing ONLY the person's printed portrait photo rectangle (head + shoulders inside photo border; exclude surrounding card text, headers, QR codes).
-- "top_edge": which edge of the image the TOP of the person's head points toward ("top", "left", "bottom", or "right").`;
+- On Aadhaar, Voter ID, Ration Card, or bilingual documents, ALWAYS extract the Hindi Devanagari address into "address_hindi" and the English address into "address".
+- Never translate Hindi to English or English to Hindi — keep original script exact.`;
+
+  const models = ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash"];
+  let lastError = "OCR failed";
 
   for (const model of models) {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
@@ -564,7 +510,7 @@ Rules:
         contents: [{
           role: "user",
           parts: [
-            { inlineData: { mimeType: image.mimeType || "image/jpeg", data: image.data } },
+            { inlineData: { mimeType: image.mimeType, data: image.data } },
             { text: prompt }
           ]
         }],
@@ -575,23 +521,19 @@ Rules:
     const data = await res.json().catch(() => ({}));
     if (res.ok && data?.candidates?.[0]?.content?.parts) {
       const raw = data.candidates[0].content.parts.map((p) => p.text || "").join("").trim();
-      const m = raw.match(/\{[\s\S]*\}/);
+      const cleaned = raw.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
+      const m = cleaned.match(/\{[\s\S]*\}/);
       try {
-        const parsed = JSON.parse(m ? m[0] : raw);
-        if (parsed && Array.isArray(parsed.box_2d) && parsed.box_2d.length === 4) {
-          return { ok: true, ...parsed, model };
-        }
+        return { ok: true, fields: JSON.parse(m ? m[0] : cleaned), raw };
       } catch {
-        lastError = `Invalid JSON (${model})`;
+        return { ok: true, fields: { doc_type: "Document", full_text: raw }, raw };
       }
-    } else {
-      lastError = `${model}: ${data?.error?.message || `HTTP ${res.status}`}`;
     }
+    lastError = data?.error?.message || `HTTP ${res.status}`;
     if (![404, 429, 500, 503].includes(res.status)) break;
   }
   return { ok: false, error: lastError };
 }
-
 async function callGeminiOcr(apiKey, image) {
   const prompt = `Extract ALL readable text and structured fields from this document/image accurately.
 Return ONLY valid JSON with these keys (use "" if not found):
