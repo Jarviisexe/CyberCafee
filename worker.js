@@ -200,7 +200,8 @@ async function ensureSchema(db) {
       title TEXT NOT NULL,
       file_name TEXT,
       mime_type TEXT,
-      total_chunks INTEGER NOT NULL DEFAULT 1,
+      inline_data TEXT DEFAULT '',
+      total_chunks INTEGER NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'pending',
       created_at TEXT NOT NULL
     )`),
@@ -212,10 +213,9 @@ async function ensureSchema(db) {
     )`)
   ]);
 
-  // Safe migration for existing remote_jobs table
-  try {
-    await db.prepare("ALTER TABLE remote_jobs ADD COLUMN from_device_id TEXT DEFAULT ''").run();
-  } catch {}
+  try { await db.prepare("ALTER TABLE remote_jobs ADD COLUMN from_device_id TEXT DEFAULT ''").run(); } catch {}
+  try { await db.prepare("ALTER TABLE remote_jobs ADD COLUMN inline_data TEXT DEFAULT ''").run(); } catch {}
+  try { await db.prepare("CREATE INDEX IF NOT EXISTS idx_remote_inbox ON remote_jobs (to_user_id, status, id)").run(); } catch {}
 
   await db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES (?, '1')").bind(LOCK_KEY).run();
 
@@ -268,8 +268,8 @@ async function ensureUserRemoteCode(db, userId, forceNew = false) {
 
 async function cleanupOldRemoteJobs(db) {
   try {
-    const cutoff = new Date(Date.now() - 20 * 60 * 1000).toISOString();
-    const old = await db.prepare("SELECT id FROM remote_jobs WHERE created_at < ? OR status = 'done'").bind(cutoff).all();
+    const cutoff = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+    const old = await db.prepare("SELECT id FROM remote_jobs WHERE created_at < ? OR status = 'done' LIMIT 40").bind(cutoff).all();
     const ids = (old.results || []).map((r) => r.id);
     if (ids.length) {
       await db.batch([
@@ -616,7 +616,7 @@ async function logUsage(db, user, feature, action, photosAdded = 0, meta = "") {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname;
 
@@ -697,7 +697,7 @@ export default {
           }
         }
 
-        // ---- REMOTE DESK, REMOTE PRINT & SAME-ID PHONE-TO-PC AADHAAR LIVE SYNC ----
+        // ---- ULTRA-FAST REMOTE DESK (STRICT ADMIN-ONLY CROSS-USER CONTROL + SAME-ID PHONE SYNC) ----
         if (path.startsWith("/api/remote/")) {
           const auth = await getAuthContext(request, env);
           if (!auth.user || !env.DB) {
@@ -707,8 +707,9 @@ export default {
 
           if (path === "/api/remote/status" && request.method === "GET") {
             const rc = await ensureUserRemoteCode(env.DB, auth.user.id, false);
+            const isAdmin = auth.user.role === "admin";
             let users = [];
-            if (auth.user.role === "admin") {
+            if (isAdmin) {
               const uRes = await env.DB.prepare(`
                 SELECT u.id, u.name, u.identifier, u.last_active, COALESCE(rc.accept_remote, 1) as accept_remote
                 FROM users u LEFT JOIN remote_codes rc ON rc.user_id = u.id
@@ -718,6 +719,7 @@ export default {
               users = uRes.results || [];
             }
             return Response.json({
+              isAdmin,
               pairCode: rc.pair_code,
               acceptRemote: rc.accept_remote !== 0,
               users
@@ -737,14 +739,15 @@ export default {
             return Response.json({ ok: true, pairCode: rc.pair_code, acceptRemote: accept === 1 });
           }
 
+          // STRICT RULE: ONLY Admin can connect to another user's system!
           if (path === "/api/remote/resolve" && request.method === "POST") {
+            if (auth.user.role !== "admin") {
+              return Response.json({ error: "Only Admin can connect to another user's system." }, { status: 403 });
+            }
             const body = await request.json().catch(() => ({}));
             let target = null;
 
             if (body.targetUserId) {
-              if (auth.user.role !== "admin") {
-                return Response.json({ error: "Direct user select is Admin-only. Use 6-digit Pair Code." }, { status: 403 });
-              }
               target = await env.DB.prepare(`
                 SELECT u.id, u.name, u.identifier, COALESCE(rc.accept_remote, 1) as accept_remote
                 FROM users u LEFT JOIN remote_codes rc ON rc.user_id = u.id
@@ -767,14 +770,20 @@ export default {
           }
 
           if (path === "/api/remote/send" && request.method === "POST") {
-            await cleanupOldRemoteJobs(env.DB);
             const body = await request.json().catch(() => ({}));
             const toUserId = body.toUserId === "self" ? auth.user.id : parseInt(body.toUserId, 10);
             const fromDeviceId = String(body.fromDeviceId || "").slice(0, 64);
             const rawData = String(body.data || "");
+
             if (!toUserId || !rawData) {
               return Response.json({ error: "Target user and data required." }, { status: 400 });
             }
+
+            // STRICT RULE: Non-admin users can NEVER send prints/files to Admin or any other user!
+            if (toUserId !== auth.user.id && auth.user.role !== "admin") {
+              return Response.json({ error: "Only Admin can send Remote Prints to another user." }, { status: 403 });
+            }
+
             if (rawData.length > 8500000) {
               return Response.json({ error: "Payload too large (max ~6 MB)." }, { status: 413 });
             }
@@ -788,13 +797,34 @@ export default {
 
             const allowedTypes = new Set(["print", "file", "aadhaar_sync"]);
             const jobType = allowedTypes.has(body.jobType) ? body.jobType : "print";
-
-            const CHUNK_SIZE = 220000;
-            const totalChunks = Math.ceil(rawData.length / CHUNK_SIZE);
             const now = new Date().toISOString();
 
+            // FAST SINGLE-SHOT PATH: payloads <= 260 KB go directly into inline_data (0 extra chunk queries!)
+            if (rawData.length <= 260000) {
+              const ins = await env.DB.prepare(
+                "INSERT INTO remote_jobs (from_user_id, from_name, from_device_id, to_user_id, job_type, title, file_name, mime_type, inline_data, total_chunks, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'pending', ?)"
+              ).bind(
+                auth.user.id,
+                auth.user.name,
+                fromDeviceId,
+                toUserId,
+                jobType,
+                String(body.title || "Remote Job").slice(0, 120),
+                String(body.fileName || "remote-file.jpg").slice(0, 120),
+                String(body.mimeType || "application/json").slice(0, 80),
+                rawData,
+                now
+              ).run();
+
+              if (ctx?.waitUntil) ctx.waitUntil(cleanupOldRemoteJobs(env.DB));
+              return Response.json({ ok: true, jobId: ins.meta?.last_row_id });
+            }
+
+            // Multi-chunk path for large multi-page print sheets
+            const CHUNK_SIZE = 220000;
+            const totalChunks = Math.ceil(rawData.length / CHUNK_SIZE);
             const ins = await env.DB.prepare(
-              "INSERT INTO remote_jobs (from_user_id, from_name, from_device_id, to_user_id, job_type, title, file_name, mime_type, total_chunks, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)"
+              "INSERT INTO remote_jobs (from_user_id, from_name, from_device_id, to_user_id, job_type, title, file_name, mime_type, inline_data, total_chunks, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, 'pending', ?)"
             ).bind(
               auth.user.id,
               auth.user.name,
@@ -816,29 +846,51 @@ export default {
                   .bind(jobId, i, rawData.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE))
               );
             }
-            if (stmts.length) await env.DB.batch(stmts);
+            if (stmts.length) await dbBatchSafe(env.DB, stmts);
 
             if (jobType !== "aadhaar_sync") {
-              await logUsage(env.DB, auth.user, "remote", jobType === "file" ? "send_file" : "remote_print", 0, `to #${toUserId}`);
+              const lp = logUsage(env.DB, auth.user, "remote", jobType === "file" ? "send_file" : "remote_print", 0, `to #${toUserId}`);
+              if (ctx?.waitUntil) ctx.waitUntil(lp);
             }
+            if (ctx?.waitUntil) ctx.waitUntil(cleanupOldRemoteJobs(env.DB));
             return Response.json({ ok: true, jobId });
           }
 
           if (path === "/api/remote/inbox" && request.method === "GET") {
             const deviceId = (url.searchParams.get("deviceId") || "").trim();
-            // Skip jobs sent by THIS SAME DEVICE so Phone never echoes its own scanned card back!
             const job = await env.DB.prepare(
-              "SELECT id, from_name, from_device_id, job_type, title, file_name, mime_type, total_chunks, created_at FROM remote_jobs WHERE to_user_id = ? AND status = 'pending' AND (from_device_id IS NULL OR from_device_id = '' OR from_device_id != ?) ORDER BY id ASC LIMIT 1"
+              "SELECT id, from_name, from_device_id, job_type, title, file_name, mime_type, inline_data, total_chunks, created_at FROM remote_jobs WHERE to_user_id = ? AND status = 'pending' AND (from_device_id IS NULL OR from_device_id = '' OR from_device_id != ?) ORDER BY id ASC LIMIT 1"
             ).bind(auth.user.id, deviceId || "__none__").first();
 
             if (!job) return Response.json({ job: null });
 
-            const chRes = await env.DB.prepare(
-              "SELECT chunk_idx, chunk_data FROM remote_chunks WHERE job_id = ? ORDER BY chunk_idx ASC"
-            ).bind(job.id).all();
-            const fullData = (chRes.results || []).map((c) => c.chunk_data).join("");
+            let fullData = job.inline_data || "";
+            if (!fullData && job.total_chunks > 0) {
+              const chRes = await env.DB.prepare(
+                "SELECT chunk_idx, chunk_data FROM remote_chunks WHERE job_id = ? ORDER BY chunk_idx ASC"
+              ).bind(job.id).all();
+              fullData = (chRes.results || []).map((c) => c.chunk_data).join("");
+            }
 
-            return Response.json({ job: { ...job, data: fullData } });
+            // Instant Auto-Ack for aadhaar_sync so PC receives next card with 0 extra roundtrip!
+            if (job.job_type === "aadhaar_sync") {
+              await env.DB.prepare("UPDATE remote_jobs SET status = 'done' WHERE id = ?").bind(job.id).run();
+              if (job.total_chunks > 0 && ctx?.waitUntil) {
+                ctx.waitUntil(env.DB.prepare("DELETE FROM remote_chunks WHERE job_id = ?").bind(job.id).run());
+              }
+            }
+
+            return Response.json({
+              job: {
+                id: job.id,
+                from_name: job.from_name,
+                job_type: job.job_type,
+                title: job.title,
+                file_name: job.file_name,
+                mime_type: job.mime_type,
+                data: fullData
+              }
+            });
           }
 
           if (path === "/api/remote/ack" && request.method === "POST") {
@@ -1131,3 +1183,9 @@ export default {
     return env.ASSETS.fetch(request);
   }
 };
+
+async function dbBatchSafe(db, stmts) {
+  for (let i = 0; i < stmts.length; i += 20) {
+    await db.batch(stmts.slice(i, i + 20));
+  }
+}
