@@ -12,5 +12,21 @@
       "database_name": "cybercafee-db",
       "database_id": "1737f630-1d61-423f-ad47-c8b5be7fcf8e"
     }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "REMOTE_HUB",
+        "class_name": "RemoteHub"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "RemoteHub"
+      ]
+    }
   ]
 }
