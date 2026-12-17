@@ -10,7 +10,6 @@ export class RemoteHub extends DurableObject {
   }
 
   async fetch(request) {
-    // 1. Internal HTTP-to-WebSocket instant push (called by Worker when Admin sends Print/File)
     if (request.headers.get("Upgrade") !== "websocket") {
       if (request.method === "POST") {
         const msgStr = await request.text();
@@ -32,7 +31,6 @@ export class RemoteHub extends DurableObject {
       return new Response("Expected WebSocket", { status: 426 });
     }
 
-    // 2. Accept live WebSocket from Phone or PC
     const url = new URL(request.url);
     const deviceId = (url.searchParams.get("deviceId") || "").slice(0, 64);
     const userId = parseInt(url.searchParams.get("userId") || "0", 10);
@@ -59,11 +57,9 @@ export class RemoteHub extends DurableObject {
 
     const att = ws.deserializeAttachment() || {};
 
-    // Ultra-fast direct WebSocket Aadhaar Sync (Phone -> PC on Same User ID in ~30ms!)
     if (payload.type === "aadhaar_sync") {
       const targetSelf = !payload.toUserId || payload.toUserId === "self" || Number(payload.toUserId) === att.userId;
       if (!targetSelf) {
-        // Cross-user direct routing only allowed for Admin via HTTP /api/remote/send
         try { ws.send(JSON.stringify({ type: "ack_sync", seq: payload.seq || 0, delivered: 0 })); } catch {}
         return;
       }
@@ -475,6 +471,123 @@ function extractRequestToken(request) {
   return "";
 }
 
+async function getAuthContext(request, env) {
+  const token = extractRequestToken(request);
+  if (!token) return { user: null, tokenSent: false, tokenInvalid: false };
+  const payload = await verifyToken(token, env);
+  if (!payload || !payload.uid || !env.DB) return { user: null, tokenSent: true, tokenInvalid: true };
+  await ensureSchema(env.DB);
+  const user = await env.DB.prepare(
+    "SELECT id, name, identifier, role, status, photos_count, last_active, created_at FROM users WHERE id = ?"
+  ).bind(payload.uid).first();
+  if (!user || user.status === "blocked") return { user: null, tokenSent: true, tokenInvalid: true };
+  return { user, tokenSent: true, tokenInvalid: false };
+}
+
+async function isLoginRequired(db) {
+  if (!db) return true;
+  await ensureSchema(db);
+  const row = await db.prepare("SELECT value FROM settings WHERE key = ?").bind(LOCK_KEY).first();
+  return row ? row.value !== "0" : true;
+}
+
+async function getAlertNotice(db) {
+  const empty = { enabled: false, title: "", message: "", type: "info", version: 0 };
+  if (!db) return empty;
+  await ensureSchema(db);
+  const row = await db.prepare("SELECT value FROM settings WHERE key = 'alert_notice'").first();
+  if (!row || !row.value) return empty;
+  try {
+    return { ...empty, ...JSON.parse(row.value) };
+  } catch {
+    return empty;
+  }
+}
+
+// ---------------- GEMINI CALLS ----------------
+async function callGeminiAgent(apiKey, contents, appContext) {
+  const models = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
+  let lastError = "Gemini request failed";
+
+  for (const model of models) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: buildSystemPrompt(appContext) }] },
+        tools: [{ functionDeclarations: TOOL_DECLARATIONS }],
+        contents
+      })
+    });
+
+    const data = await res.json().catch(() => ({}));
+    const candidateContent = data?.candidates?.[0]?.content;
+    if (res.ok && candidateContent?.parts) {
+      const functionCalls = [];
+      let text = "";
+      for (const part of candidateContent.parts) {
+        if (part.functionCall) functionCalls.push(part.functionCall);
+        else if (part.text) text += part.text;
+      }
+      return { ok: true, text: text.trim(), functionCalls, modelContent: candidateContent, model };
+    }
+
+    lastError = data?.error?.message || `HTTP ${res.status}`;
+    if (res.status !== 404 && res.status !== 503) break;
+  }
+  return { ok: false, error: lastError };
+}
+
+async function callGeminiExtractFaceBox(apiKey, image) {
+  const models = ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash"];
+  let lastError = "Portrait detection failed";
+
+  const prompt = `Find the printed portrait photograph of the person on this Aadhaar card, PAN card, Voter ID, Marksheet, or document (works on PDFs, color photos, and B&W photocopies).
+If the person's photo appears twice (like on a full e-Aadhaar PDF page), choose the LARGER, clearer portrait photo.
+Return ONLY valid JSON:
+{"found":true,"top_edge":"top","box_2d":[ymin,xmin,ymax,xmax]}
+Rules:
+- "box_2d": [ymin, xmin, ymax, xmax] integers in 0..1000 scale (y=0 top, y=1000 bottom, x=0 left, x=1000 right) tightly enclosing ONLY the person's printed portrait photo rectangle (head + shoulders inside photo border; exclude surrounding card text, headers, QR codes).
+- "top_edge": which edge of the image the TOP of the person's head points toward ("top", "left", "bottom", or "right").`;
+
+  for (const model of models) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+      body: JSON.stringify({
+        contents: [{
+          role: "user",
+          parts: [
+            { inlineData: { mimeType: image.mimeType || "image/jpeg", data: image.data } },
+            { text: prompt }
+          ]
+        }],
+        generationConfig: { responseMimeType: "application/json" }
+      })
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.candidates?.[0]?.content?.parts) {
+      const raw = data.candidates[0].content.parts.map((p) => p.text || "").join("").trim();
+      const m = raw.match(/\{[\s\S]*\}/);
+      try {
+        const parsed = JSON.parse(m ? m[0] : raw);
+        if (parsed && Array.isArray(parsed.box_2d) && parsed.box_2d.length === 4) {
+          return { ok: true, ...parsed, model };
+        }
+      } catch {
+        lastError = `Invalid JSON (${model})`;
+      }
+    } else {
+      lastError = `${model}: ${data?.error?.message || `HTTP ${res.status}`}`;
+    }
+    if (![404, 429, 500, 503].includes(res.status)) break;
+  }
+  return { ok: false, error: lastError };
+}
+
 async function callGeminiOcr(apiKey, image) {
   const prompt = `Extract ALL readable text and structured fields from this document/image accurately (supporting BOTH Hindi Devanagari and English).
 Return ONLY valid JSON with these exact keys (use "" if not found):
@@ -531,56 +644,6 @@ Rules:
     }
     lastError = data?.error?.message || `HTTP ${res.status}`;
     if (![404, 429, 500, 503].includes(res.status)) break;
-  }
-  return { ok: false, error: lastError };
-}
-async function callGeminiOcr(apiKey, image) {
-  const prompt = `Extract ALL readable text and structured fields from this document/image accurately.
-Return ONLY valid JSON with these keys (use "" if not found):
-{
-  "doc_type": "e.g. Aadhaar Card / PAN Card / Marksheet / Voter ID / Document",
-  "name": "",
-  "father_or_husband_name": "",
-  "dob": "",
-  "gender": "",
-  "id_number": "",
-  "mobile": "",
-  "address": "",
-  "pincode": "",
-  "full_text": "complete extracted text line by line"
-}`;
-
-  const models = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
-  let lastError = "OCR failed";
-
-  for (const model of models) {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-      body: JSON.stringify({
-        contents: [{
-          role: "user",
-          parts: [
-            { inlineData: { mimeType: image.mimeType, data: image.data } },
-            { text: prompt }
-          ]
-        }]
-      })
-    });
-
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data?.candidates?.[0]?.content?.parts) {
-      const raw = data.candidates[0].content.parts.map((p) => p.text || "").join("").trim();
-      const cleaned = raw.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
-      try {
-        return { ok: true, fields: JSON.parse(cleaned), raw };
-      } catch {
-        return { ok: true, fields: { doc_type: "Document", full_text: raw }, raw };
-      }
-    }
-    lastError = data?.error?.message || `HTTP ${res.status}`;
-    if (res.status !== 404 && res.status !== 503) break;
   }
   return { ok: false, error: lastError };
 }
@@ -694,7 +757,7 @@ export default {
       }
 
       try {
-        // ---- REAL-TIME WEBSOCKET ENDPOINT (INSTANT 0.04s SYNC & PRINT!) ----
+        // ---- REAL-TIME WEBSOCKET ENDPOINT ----
         if (path === "/api/remote/ws") {
           if (request.headers.get("Upgrade") !== "websocket") {
             return new Response("Expected WebSocket", { status: 426 });
@@ -878,7 +941,6 @@ export default {
             const fileName = String(body.fileName || "remote-file.jpg").slice(0, 120);
             const mimeType = String(body.mimeType || "application/json").slice(0, 80);
 
-            // 1. Try instant WebSocket direct push if payload <= 700 KB (0ms wait on receiver!)
             if (env.REMOTE_HUB && rawData.length <= 700000) {
               const wsSent = await pushToUserWebSocket(env, toUserId, {
                 id: 0,
@@ -899,7 +961,6 @@ export default {
               }
             }
 
-            // 2. D1 storage (used when receiver offline OR payload > 700 KB) + wake_poll ping!
             const now = new Date().toISOString();
             let jobId = 0;
 
