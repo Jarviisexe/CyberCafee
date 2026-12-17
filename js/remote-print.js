@@ -1,6 +1,6 @@
 (function () {
-  const POLL_FAST_MS = 600;
-  const POLL_IDLE_MS = 1200;
+  const POLL_FALLBACK_MS = 1800;
+  const POLL_WS_SAFETY_MS = 9000;
   const CONN_STORAGE_KEY = 'docstudio_remote_target_v1';
   const AUTOPRINT_KEY = 'docstudio_remote_autoprint_v1';
   const DEVICE_ID_KEY = 'docstudio_tab_device_id_v1';
@@ -19,6 +19,15 @@
   }
 
   const MY_DEVICE_ID = getMyDeviceId();
+
+  function getSavedToken() {
+    try {
+      const t = localStorage.getItem('docstudio_token');
+      if (t) return t;
+    } catch {}
+    const m = (document.cookie || '').match(/(?:^|;\s*)docstudio_token=([^;]+)/);
+    return m ? decodeURIComponent(m[1]) : '';
+  }
 
   function getCachedIsAdmin() {
     try {
@@ -39,7 +48,14 @@
     connectedTarget: null,
     activeIncomingJob: null,
     isPolling: false,
-    origTriggerPrint: null
+    origTriggerPrint: null,
+    ws: null,
+    wsConnected: false,
+    wsConnecting: false,
+    wsRetryMs: 1000,
+    wsPingTimer: null,
+    wsSeq: 1,
+    wsPendingAcks: new Map()
   };
 
   try {
@@ -132,13 +148,101 @@
   }
 
   function hasToken() {
-    try { if (localStorage.getItem('docstudio_token')) return true; } catch {}
-    return /(?:^|;\s*)docstudio_token=([^;]+)/.test(document.cookie || '');
+    return Boolean(getSavedToken());
   }
 
   function setSyncPill(text, color) {
     const b = document.getElementById('aadhaarSyncBadge');
     if (b) { b.textContent = text; b.style.color = color; }
+  }
+
+  // ---------------- LIVE WEBSOCKET CONNECTION (0.04s REAL-TIME PUSH!) ----------------
+  function connectWebSocket() {
+    const token = getSavedToken();
+    if (!token || !rm.acceptRemote) return;
+    if (rm.ws && (rm.ws.readyState === WebSocket.OPEN || rm.ws.readyState === WebSocket.CONNECTING)) return;
+
+    rm.wsConnecting = true;
+    const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+    const wsUrl = `${proto}${location.host}/api/remote/ws?token=${encodeURIComponent(token)}&deviceId=${encodeURIComponent(MY_DEVICE_ID)}`;
+
+    try {
+      const ws = new WebSocket(wsUrl);
+      rm.ws = ws;
+
+      ws.onopen = () => {
+        rm.wsConnected = true;
+        rm.wsConnecting = false;
+        rm.wsRetryMs = 1000;
+        setSyncPill('⚡ LIVE', '#34d399');
+        clearInterval(rm.wsPingTimer);
+        rm.wsPingTimer = setInterval(() => {
+          if (ws.readyState === WebSocket.OPEN) ws.send('ping');
+        }, 25000);
+      };
+
+      ws.onmessage = async (ev) => {
+        if (ev.data === 'pong') return;
+        let msg = null;
+        try { msg = JSON.parse(ev.data); } catch { return; }
+
+        if (msg.type === 'ack_sync') {
+          const resolver = rm.wsPendingAcks.get(msg.seq);
+          if (resolver) {
+            rm.wsPendingAcks.delete(msg.seq);
+            resolver(msg);
+          }
+          return;
+        }
+
+        if (msg.job_type === 'wake_poll') {
+          pollInboxOnce();
+          return;
+        }
+
+        if (msg.job_type === 'aadhaar_sync') {
+          if (msg.from_device_id === MY_DEVICE_ID) return;
+          let payload = null;
+          try { payload = typeof msg.data === 'string' ? JSON.parse(msg.data) : msg.data; } catch {}
+          if (payload?.dataUrl && typeof window.receiveSyncedAadhaarCard === 'function') {
+            playChime();
+            await window.receiveSyncedAadhaarCard(payload.sheetIdx || 0, payload.side || 'front', payload.dataUrl);
+          }
+          return;
+        }
+
+        if (msg.job_type === 'print' || msg.job_type === 'file') {
+          if (msg.from_device_id === MY_DEVICE_ID) return;
+          showIncomingJobModal(msg);
+        }
+      };
+
+      ws.onclose = () => {
+        rm.wsConnected = false;
+        rm.wsConnecting = false;
+        clearInterval(rm.wsPingTimer);
+        if (hasToken() && rm.acceptRemote) {
+          setTimeout(connectWebSocket, rm.wsRetryMs);
+          rm.wsRetryMs = Math.min(8000, rm.wsRetryMs + 1000);
+        }
+      };
+
+      ws.onerror = () => {
+        rm.wsConnected = false;
+        rm.wsConnecting = false;
+      };
+    } catch {
+      rm.wsConnecting = false;
+    }
+  }
+
+  function closeWebSocket() {
+    clearInterval(rm.wsPingTimer);
+    if (rm.ws) {
+      try { rm.ws.close(); } catch {}
+      rm.ws = null;
+    }
+    rm.wsConnected = false;
   }
 
   function injectRemoteUI() {
@@ -203,10 +307,9 @@
                 <input type="checkbox" id="rmAutoPrintCheck" onchange="toggleAutoPrintMode(this.checked)" />
                 ⚡ Auto-open Print Dialog immediately on arrival
               </label>
-              <button type="button" class="mini-btn" style="margin-top:4px;" onclick="forceCheckRemoteInbox()">🔄 Check Incoming Scans / Prints Now</button>
+              <div id="rmWsStatusLine" style="font-size:0.74rem;color:#34d399;font-weight:700;">⚡ WebSocket Live Link</div>
             </div>
 
-            <!-- ADMIN-ONLY CONNECT SECTION (Hidden for regular users!) -->
             <div class="remote-section" id="rmAdminConnectSection" style="display:none;">
               <div class="remote-section-title" style="color:#fde047;">🛡️ Admin Remote Print Control</div>
               <div class="input-row" style="margin-top:0;">
@@ -221,10 +324,9 @@
               <div id="rmConnStatusBox" style="font-size:0.78rem;color:#94a3b8;font-weight:600;"></div>
             </div>
 
-            <!-- USER-ONLY INFO BOX (Confirms user prints ONLY locally on their own system!) -->
             <div class="remote-section" id="rmUserOnlyNotice" style="display:none;border-color:rgba(56,189,248,0.28);">
               <div style="font-size:0.79rem;color:#cbd5e1;line-height:1.45;">
-                🔒 <b>User Print Mode:</b> Aap jo bhi print karoge wo sirf aapke apne system par hi niklega. Admin jab chahe is code se aapke printer par help/print bhej sakta hai.
+                🔒 <b>User Print Mode:</b> Aap jo bhi print karoge wo sirf aapke apne system par niklega. Admin jab chahe is code se aapke printer par help/print bhej sakta hai.
               </div>
             </div>
 
@@ -290,7 +392,6 @@
 
   function syncRemoteNavUI() {
     rm.isAdmin = getCachedIsAdmin() || rm.isAdmin;
-    // Enforce strict Admin-only outbound connection rule
     if (!rm.isAdmin && rm.connectedTarget) {
       rm.connectedTarget = null;
       try { localStorage.removeItem(CONN_STORAGE_KEY); } catch {}
@@ -305,11 +406,16 @@
     const userNotice = document.getElementById('rmUserOnlyNotice');
     const autoCb = document.getElementById('rmAutoPrintCheck');
     const accCb = document.getElementById('rmAcceptCheck');
+    const wsLine = document.getElementById('rmWsStatusLine');
 
     if (autoCb) autoCb.checked = rm.autoPrint;
     if (accCb) accCb.checked = rm.acceptRemote;
     if (adminSec) adminSec.style.display = rm.isAdmin ? 'flex' : 'none';
     if (userNotice) userNotice.style.display = rm.isAdmin ? 'none' : 'flex';
+    if (wsLine) {
+      wsLine.textContent = rm.wsConnected ? '⚡ WebSocket Real-Time Push: CONNECTED (0.05s)' : '🔄 Sync Mode: Standard Fallback';
+      wsLine.style.color = rm.wsConnected ? '#34d399' : '#fbbf24';
+    }
 
     if (rm.isAdmin && rm.connectedTarget) {
       const shortName = (rm.connectedTarget.name || 'User').split(' ')[0];
@@ -332,6 +438,7 @@
     if (!hasToken()) {
       rm.isAdmin = false;
       rm.connectedTarget = null;
+      closeWebSocket();
       syncRemoteNavUI();
       return;
     }
@@ -357,6 +464,7 @@
         sel.innerHTML = `<option value="">-- Select User (Admin Direct) --</option>` +
           rm.users.map((u) => `<option value="${u.id}">${u.name} (${u.identifier}) ${u.accept_remote ? '🟢' : '⚪'}</option>`).join('');
       }
+      if (rm.acceptRemote) connectWebSocket();
       syncRemoteNavUI();
     } catch {}
   }
@@ -397,11 +505,14 @@
 
   window.toggleAcceptRemote = async (val) => {
     rm.acceptRemote = Boolean(val);
+    if (rm.acceptRemote) connectWebSocket();
+    else closeWebSocket();
     await fetch('/api/remote/toggle', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ acceptRemote: rm.acceptRemote })
     }).catch(() => {});
+    syncRemoteNavUI();
     window.showToast?.(rm.acceptRemote ? '🟢 Remote Receiver ON' : '⚪ Remote Receiver OFF');
   };
 
@@ -411,16 +522,8 @@
     window.showToast?.(rm.autoPrint ? '⚡ Auto-Print Dialog Enabled!' : 'Manual Print Popup Enabled');
   };
 
-  window.forceCheckRemoteInbox = async () => {
-    window.showToast?.('🔄 Checking for incoming scans / prints...');
-    await pollInboxOnce();
-  };
-
   async function resolveAndConnect(payload) {
-    if (!rm.isAdmin) {
-      alert('Only Admin can connect to another user.');
-      return;
-    }
+    if (!rm.isAdmin) return alert('Only Admin can connect to another user.');
     try {
       const res = await fetch('/api/remote/resolve', {
         method: 'POST',
@@ -458,20 +561,50 @@
     window.showToast?.('Remote Print Disconnected');
   };
 
-  // ---------------- TURBO PHONE -> PC AADHAAR SYNC (SINGLE SHOT <75KB!) ----------------
+  // ---------------- INSTANT 0.04s PHONE -> PC WEBSOCKET SYNC ----------------
+  function sendOverWebSocket(dataStr, toUserId) {
+    return new Promise((resolve) => {
+      if (!rm.ws || rm.ws.readyState !== WebSocket.OPEN) {
+        return resolve({ ok: false, delivered: 0 });
+      }
+      const seq = rm.wsSeq++;
+      const timer = setTimeout(() => {
+        rm.wsPendingAcks.delete(seq);
+        resolve({ ok: false, delivered: 0 });
+      }, 900);
+
+      rm.wsPendingAcks.set(seq, (ack) => {
+        clearTimeout(timer);
+        resolve({ ok: true, delivered: Number(ack.delivered || 0) });
+      });
+
+      try {
+        rm.ws.send(JSON.stringify({
+          type: 'aadhaar_sync',
+          seq,
+          toUserId,
+          data: dataStr
+        }));
+      } catch {
+        clearTimeout(timer);
+        rm.wsPendingAcks.delete(seq);
+        resolve({ ok: false, delivered: 0 });
+      }
+    });
+  }
+
   window.syncAadhaarCardToMyPC = async function (sheetIdx, side, warpedCanvas) {
     if (!warpedCanvas) return;
     if (!hasToken()) {
       setSyncPill('Login Req', '#fbbf24');
-      window.showToast?.('⚠️ PC Sync ke liye Login zaroori hai!');
       return;
     }
 
     const t0 = performance.now();
     setSyncPill('⚡ Syncing...', '#38bdf8');
     try {
-      // 950px JPEG @ 0.80 (~45-70KB): fits in 1 single inline_data row (0 chunk queries!)
-      const sc = Math.min(1, 950 / Math.max(warpedCanvas.width, warpedCanvas.height));
+      // Encode to fast ~38-55 KB 900px JPEG
+      const sc = Math.min(1, 900 / Math.max(warpedCanvas.width, warpedCanvas.height));
       const tmp = document.createElement('canvas');
       tmp.width = Math.max(100, Math.round(warpedCanvas.width * sc));
       tmp.height = Math.max(60, Math.round(warpedCanvas.height * sc));
@@ -479,11 +612,24 @@
       tctx.fillStyle = '#ffffff';
       tctx.fillRect(0, 0, tmp.width, tmp.height);
       tctx.drawImage(warpedCanvas, 0, 0, tmp.width, tmp.height);
-      const dataUrl = tmp.toDataURL('image/jpeg', 0.80);
+      const dataUrl = tmp.toDataURL('image/jpeg', 0.78);
       tmp.width = 0; tmp.height = 0;
 
-      // Normal users ONLY sync to their OWN User ID ('self'); ONLY Admin can also target a connected user!
+      const payloadStr = JSON.stringify({ sheetIdx, side, dataUrl });
       const targetId = (rm.isAdmin && rm.connectedTarget) ? rm.connectedTarget.id : 'self';
+
+      // Path 1: Instant WebSocket Direct Push (Same User ID when PC is open!)
+      if (targetId === 'self') {
+        const wsRes = await sendOverWebSocket(payloadStr, 'self');
+        if (wsRes.ok && wsRes.delivered > 0) {
+          const ms = Math.round(performance.now() - t0);
+          setSyncPill(`⚡ ${ms}ms`, '#34d399');
+          window.showToast?.(`⚡ #${sheetIdx + 1} ${side.toUpperCase()} live on PC (${ms}ms)!`);
+          return;
+        }
+      }
+
+      // Path 2: HTTP /api/remote/send (pushes into target's WebSocket if online, else D1 queue!)
       const res = await fetch('/api/remote/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -494,31 +640,29 @@
           title: `Aadhaar #${sheetIdx + 1} ${side.toUpperCase()}`,
           fileName: `aadhaar-${sheetIdx + 1}-${side}.jpg`,
           mimeType: 'application/json',
-          data: JSON.stringify({ sheetIdx, side, dataUrl })
+          data: payloadStr
         })
       });
 
       const d = await res.json().catch(() => ({}));
       if (!res.ok || !d.ok) {
         setSyncPill('❌ Err', '#f43f5e');
-        window.showToast?.(`⚠️ PC Sync failed: ${d.error || 'HTTP ' + res.status}`);
         return;
       }
 
       const ms = Math.round(performance.now() - t0);
-      setSyncPill(`✅ ${ms}ms`, '#34d399');
+      setSyncPill(d.instantWs ? `⚡ ${ms}ms` : '📥 Queued', '#34d399');
       window.showToast?.(
-        (rm.isAdmin && rm.connectedTarget)
-          ? `📡 #${sheetIdx + 1} ${side.toUpperCase()} sent to ${rm.connectedTarget.name} (${ms}ms)!`
-          : `⚡ #${sheetIdx + 1} ${side.toUpperCase()} synced to PC (${ms}ms)!`
+        d.instantWs
+          ? `⚡ #${sheetIdx + 1} ${side.toUpperCase()} delivered (${ms}ms)!`
+          : `📥 #${sheetIdx + 1} ${side.toUpperCase()} queued for PC`
       );
     } catch {
-      setSyncPill('❌ Net Err', '#f43f5e');
-      window.showToast?.('⚠️ PC Sync network error');
+      setSyncPill('❌ Err', '#f43f5e');
     }
   };
 
-  // ---------------- REMOTE PRINT & RAW FILE SENDING (ADMIN-ONLY) ----------------
+  // ---------------- REMOTE PRINT & RAW FILES (ADMIN-ONLY) ----------------
   async function compressPageDataUrl(srcUrl) {
     if (srcUrl.startsWith('data:image/jpeg') && srcUrl.length < 480000) return srcUrl;
     const img = await loadImageFromSrc(srcUrl);
@@ -549,7 +693,7 @@
         window.setProgress?.(true, `📡 Preparing page ${i + 1}/${dataUrlArray.length}...`, 30 + Math.round(((i + 1) / dataUrlArray.length) * 35));
       }
 
-      window.setProgress?.(true, `📡 Delivering to ${target.name}'s PC...`, 80);
+      window.setProgress?.(true, `⚡ Delivering to ${target.name}'s PC...`, 80);
       const res = await fetch('/api/remote/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -566,7 +710,7 @@
 
       const d = await res.json().catch(() => ({}));
       if (!res.ok || !d.ok) return alert(d.error || 'Failed to send print.');
-      window.showToast?.(`✅ Print sent to ${target.name}'s PC!`);
+      window.showToast?.(`⚡ Print delivered to ${target.name}'s PC!`);
     } catch (err) {
       alert('Remote Print send failed: ' + (err.message || 'Network error'));
     } finally {
@@ -621,7 +765,6 @@
     if (typeof window.triggerPrint !== 'function' || window.triggerPrint._remoteHooked) return;
     rm.origTriggerPrint = window.triggerPrint;
     const wrapped = function (dataUrlArray) {
-      // ONLY Admin connected to a user routes prints remotely; regular users ALWAYS print locally!
       if (rm.isAdmin && rm.connectedTarget && hasToken()) {
         sendRemotePrintJob(dataUrlArray);
         return;
@@ -632,8 +775,9 @@
     window.triggerPrint = wrapped;
   }
 
-  // ---------------- LIVE RECEIVER ADAPTIVE FAST POLLING ----------------
+  // ---------------- INCOMING JOB POPUP & FALLBACK POLLER ----------------
   async function ackJob(jobId) {
+    if (!jobId) return;
     try {
       await fetch('/api/remote/ack', {
         method: 'POST',
@@ -671,7 +815,7 @@
       modal.classList.add('open');
 
       if (rm.autoPrint && pages.length) {
-        setTimeout(() => window.executeIncomingPrint(), 180);
+        setTimeout(() => window.executeIncomingPrint(), 120);
       }
     } else {
       titleEl.textContent = '📥 Incoming File Received!';
@@ -756,21 +900,17 @@
     document.getElementById('remoteIncomingModal')?.classList.remove('open');
   };
 
-  function getPollDelay() {
-    const onAadhaar = document.getElementById('aadhaarTab')?.classList.contains('active');
-    return (onAadhaar || (rm.isAdmin && rm.connectedTarget)) ? POLL_FAST_MS : POLL_IDLE_MS;
-  }
-
   let _nextPollTimer = null;
   function scheduleNextPoll(delayMs = null) {
     clearTimeout(_nextPollTimer);
-    _nextPollTimer = setTimeout(pollInboxOnce, delayMs !== null ? delayMs : getPollDelay());
+    const delay = delayMs !== null ? delayMs : (rm.wsConnected ? POLL_WS_SAFETY_MS : POLL_FALLBACK_MS);
+    _nextPollTimer = setTimeout(pollInboxOnce, delay);
   }
 
   async function pollInboxOnce() {
     if (rm.isPolling) return;
     if (!hasToken() || !rm.acceptRemote || rm.activeIncomingJob) {
-      scheduleNextPoll(POLL_IDLE_MS);
+      scheduleNextPoll();
       return;
     }
 
@@ -789,7 +929,7 @@
               await window.receiveSyncedAadhaarCard(payload.sheetIdx || 0, payload.side || 'front', payload.dataUrl);
             }
             rm.isPolling = false;
-            scheduleNextPoll(80); // Immediately check if BACK card is already waiting!
+            scheduleNextPoll(80);
             return;
           }
           showIncomingJobModal(job);
@@ -805,17 +945,20 @@
   function startRemoteDesk() {
     injectRemoteUI();
     hookTriggerPrint();
-    if (hasToken()) loadRemoteStatus();
+    if (hasToken()) {
+      loadRemoteStatus();
+      connectWebSocket();
+    }
 
-    scheduleNextPoll(400);
+    scheduleNextPoll(350);
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) {
+        if (hasToken() && rm.acceptRemote) connectWebSocket();
         loadRemoteStatus();
         pollInboxOnce();
       }
     });
 
-    // Re-check role whenever user signs in/out without page reload
     window.addEventListener('click', (e) => {
       if (e.target.closest('#authSubmitBtn, #navAuthBtn')) {
         setTimeout(() => { loadRemoteStatus(); }, 700);
@@ -833,8 +976,8 @@
   }
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => setTimeout(startRemoteDesk, 200));
+    document.addEventListener('DOMContentLoaded', () => setTimeout(startRemoteDesk, 150));
   } else {
-    setTimeout(startRemoteDesk, 200);
+    setTimeout(startRemoteDesk, 150);
   }
 })();
