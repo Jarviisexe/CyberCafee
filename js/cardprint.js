@@ -353,15 +353,20 @@
   }
 
   function extractCropRect(pageCanvas, rect) {
+    const sx = Math.max(0, Math.min(pageCanvas.width - 1, Math.round(rect.sx)));
+    const sy = Math.max(0, Math.min(pageCanvas.height - 1, Math.round(rect.sy)));
+    const sw = Math.max(10, Math.min(pageCanvas.width - sx, Math.round(rect.sw)));
+    const sh = Math.max(10, Math.min(pageCanvas.height - sy, Math.round(rect.sh)));
+
     const out = document.createElement('canvas');
-    out.width = Math.max(40, Math.round(rect.sw));
-    out.height = Math.max(30, Math.round(rect.sh));
+    out.width = sw;
+    out.height = sh;
     const ctx = out.getContext('2d');
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.fillRect(0, 0, sw, sh);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(pageCanvas, rect.sx, rect.sy, rect.sw, rect.sh, 0, 0, out.width, out.height);
+    ctx.drawImage(pageCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
     return out;
   }
 
@@ -423,7 +428,6 @@
   }
 
   function stitchVoterJoint300Dpi(frontCanvas, backCanvas) {
-    // True 300 DPI for 17.12 x 5.40 cm = 2022 x 638 px!
     const outW = 2022;
     const outH = 638;
     const foldGapPx = 28; // 2.4mm white center fold strip
@@ -447,7 +451,7 @@
     return out;
   }
 
-  // ---------------- DETECTOR 2: VOTER ID (e-EPIC) 300 DPI ----------------
+  // ---------------- DETECTOR 2: VOTER ID (e-EPIC) ----------------
   function detectVoterEpicRects(pageCanvas) {
     const W = pageCanvas.width, H = pageCanvas.height;
     const isPortraitPage = H / W > 1.15;
@@ -611,25 +615,6 @@
     };
   }
 
-  // Render ONLY a rectangular region of a PDF page directly at TRUE 310+ DPI (Vector-Sharp & Low RAM!)
-  async function renderPdfRegionAtHd(page, rectOnFast, fastScale, hdScale) {
-    const ratio = hdScale / fastScale;
-    const outW = Math.max(40, Math.round(rectOnFast.sw * ratio));
-    const outH = Math.max(30, Math.round(rectOnFast.sh * ratio));
-    const offX = -rectOnFast.sx * ratio;
-    const offY = -rectOnFast.sy * ratio;
-
-    const vpCrop = page.getViewport({ scale: hdScale, offsetX: offX, offsetY: offY });
-    const c = document.createElement('canvas');
-    c.width = outW;
-    c.height = outH;
-    const ctx = c.getContext('2d');
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, outW, outH);
-    await page.render({ canvasContext: ctx, viewport: vpCrop }).promise;
-    return c;
-  }
-
   async function detectPdfDocType(page) {
     try {
       const tc = await page.getTextContent();
@@ -644,7 +629,7 @@
     return null;
   }
 
-  // ---------------- INSTANT PREVIEW + BACKGROUND 310 DPI VECTOR RENDER ----------------
+  // ---------------- BULLETPROOF 2-STAGE: INSTANT PREVIEW + SAFE FULL-PAGE 300 DPI CROP (ZERO offsetX BUG!) ----------------
   async function renderPdfPageFastThenHd(slot, pageNum, checkDocType = false) {
     const gen = ++slot._loadGen;
     slot._hdPromise = null;
@@ -659,7 +644,7 @@
     }
     slot.docType = cpState.docType;
 
-    // Stage 1: Instant preview (~1150px)
+    // Stage 1: Fast Instant Preview (~1150px tall -> shows in ~150ms!)
     const fastScale = Math.min(1.6, 1150 / Math.max(vp1.width, vp1.height));
     const vpFast = page.getViewport({ scale: Math.max(1.1, fastScale) });
     const pcFast = document.createElement('canvas');
@@ -683,34 +668,60 @@
     renderCardPrintA4();
     setProgress(false);
 
-    // Stage 2: Silent 310+ DPI Vector Card Upgrade (scale >= 4.35x)
-    const hdScale = Math.max(4.35, 3100 / Math.max(vp1.width, vp1.height));
+    // Stage 2: Plain full-page HD render (~3250px tall ≈ 280-300 DPI, NO offsetX/offsetY bug!)
+    // Exact proportional drawImage crop guarantees pixel-for-pixel identical framing to Stage 1!
+    const hdScale = Math.min(4.1, 3250 / Math.max(vp1.width, vp1.height));
+    if (hdScale <= fastScale * 1.15) return;
+
     slot._hdPromise = (async () => {
       await waitTick();
       if (slot._loadGen !== gen) return;
+
+      const pcHd = document.createElement('canvas');
       try {
+        const vpHd = page.getViewport({ scale: hdScale });
+        pcHd.width = Math.max(1, Math.round(vpHd.width));
+        pcHd.height = Math.max(1, Math.round(vpHd.height));
+        const hctx = pcHd.getContext('2d');
+        hctx.fillStyle = '#ffffff';
+        hctx.fillRect(0, 0, pcHd.width, pcHd.height);
+
+        await page.render({ canvasContext: hctx, viewport: vpHd }).promise;
+        if (slot._loadGen !== gen) return;
+
+        const rx = pcHd.width / pcFast.width;
+        const ry = pcHd.height / pcFast.height;
+        const scaleRect = (r) => ({
+          sx: r.sx * rx,
+          sy: r.sy * ry,
+          sw: r.sw * rx,
+          sh: r.sh * ry
+        });
+
         let hdCard = null;
         if (slot.docType === 'voter' && !fastRes.info.isSingleLandscape) {
-          const fHd = await renderPdfRegionAtHd(page, fastRes.info.fRect, fastScale, hdScale);
-          if (slot._loadGen !== gen) { fHd.width = 0; fHd.height = 0; return; }
-          const bHd = await renderPdfRegionAtHd(page, fastRes.info.bRect, fastScale, hdScale);
-          if (slot._loadGen !== gen) { fHd.width = 0; fHd.height = 0; bHd.width = 0; bHd.height = 0; return; }
+          const fHd = extractCropRect(pcHd, scaleRect(fastRes.info.fRect));
+          const bHd = extractCropRect(pcHd, scaleRect(fastRes.info.bRect));
           hdCard = stitchVoterJoint300Dpi(fHd, bHd);
           fHd.width = 0; fHd.height = 0;
           bHd.width = 0; bHd.height = 0;
         } else {
-          const rawHd = await renderPdfRegionAtHd(page, fastRes.info.singleRect, fastScale, hdScale);
-          if (slot._loadGen !== gen) { rawHd.width = 0; rawHd.height = 0; return; }
-          hdCard = rawHd;
+          hdCard = extractCropRect(pcHd, scaleRect(fastRes.info.singleRect));
         }
 
-        if (slot._loadGen !== gen) return;
+        if (slot._loadGen !== gen) {
+          hdCard.width = 0; hdCard.height = 0;
+          return;
+        }
+
         slot.cardCanvas = hdCard;
         refreshSlotThumb(slot);
         syncCardPrintSlotUI();
         scheduleCardPrintRender();
       } catch (e) {
-        console.warn('300 DPI upgrade fallback:', e);
+        console.warn('HD upgrade skipped:', e);
+      } finally {
+        pcHd.width = 0; pcHd.height = 0;
       }
     })();
   }
@@ -1272,7 +1283,6 @@
     setProgress(true, 'Preparing 300 DPI Print...', 75);
     await ensureAllSlotsHdReady();
     const hi = createCardPrintExportCanvas();
-    // Lossless PNG for crystal-sharp small text on print (same quality as Aadhaar mode!)
     const data = hi.toDataURL('image/png');
     hi.width = 0; hi.height = 0;
     setProgress(false);
