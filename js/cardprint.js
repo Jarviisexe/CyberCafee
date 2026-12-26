@@ -145,7 +145,7 @@
     const dropSub = document.querySelector('#cpDropZone .drop-sub');
     if (dropSub) {
       dropSub.textContent = cpState.docType === 'voter'
-        ? 'Zero-gap Front+Back stitch • Exact Aadhaar PVC size'
+        ? 'Fold-ready Front+Back stitch • Exact Aadhaar PVC size'
         : 'Password PDF supported • Auto-crops bottom scissor card';
     }
   }
@@ -214,7 +214,7 @@
     if (input) input.type = input.type === 'password' ? 'text' : 'password';
   }
 
-  // ---------------- FAST 420px DETECTOR 1: e-AADHAAR ----------------
+  // ---------------- FAST 440px DETECTOR 1: e-AADHAAR ----------------
   function detectHorizontalDottedCutLine(pageCanvas) {
     const W = pageCanvas.width, H = pageCanvas.height;
     if (!W || !H) return null;
@@ -336,7 +336,7 @@
     return out;
   }
 
-  // ---------------- FAST 420px DETECTOR 2: VOTER ID (e-EPIC) ZERO-GAP STITCH ----------------
+  // ---------------- FAST 440px DETECTOR 2: VOTER ID (e-EPIC) FOLD-GAP STITCH + FULL BOTTOM TEXT ----------------
   function extractVoterEpicJointCard(pageCanvas) {
     const W = pageCanvas.width, H = pageCanvas.height;
     const isPortraitPage = H / W > 1.15;
@@ -359,7 +359,6 @@
     const data = octx.getImageData(0, 0, aw, ah).data;
     off.width = 0; off.height = 0;
 
-    // Detects BOTH printed grey border AND subtle cream/pastel card body (while ignoring pure white paper!)
     const isCardPx = (x, y) => {
       const i = (y * aw + x) * 4;
       return data[i] < 246 || data[i + 1] < 246 || data[i + 2] < 246;
@@ -377,7 +376,7 @@
       for (let x = x1L; x < x2L; x += 2) if (isCardPx(x, y)) lHits++;
       for (let x = x1R; x < x2R; x += 2) if (isCardPx(x, y)) rHits++;
       const span = Math.max(1, (x2L - x1L) / 2);
-      if (lHits / span > 0.25 || rHits / span > 0.25) rowHits[y] = 1;
+      if (lHits / span > 0.22 || rHits / span > 0.22) rowHits[y] = 1;
     }
 
     let bestLen = 0, bestY0 = -1, bestY1 = -1, curStart = -1;
@@ -393,8 +392,12 @@
     let ayTop = bestY0, ayBot = bestY1;
     if (bestLen < ah * 0.10 || bestLen > ah * 0.26) {
       ayTop = Math.floor(ah * 0.111);
-      ayBot = Math.floor(ah * 0.294);
+      ayBot = Math.floor(ah * 0.295);
     }
+
+    // Add generous outward safety padding (+1px top, +3px bottom) so bottom "e-Electors Photo Identity Card" text NEVER clips!
+    ayTop = Math.max(0, ayTop - Math.max(1, Math.round(ah * 0.0025)));
+    ayBot = Math.min(ah - 1, ayBot + Math.max(3, Math.round(ah * 0.0055)));
 
     // 2. Build 1D horizontal column activity across [ayTop .. ayBot]
     const bandH = Math.max(10, ayBot - ayTop);
@@ -404,11 +407,9 @@
       for (let y = ayTop + 2; y <= ayBot - 2; y++) {
         if (isCardPx(x, y)) hits++;
       }
-      if (hits / bandH >= 0.26) colActive[x] = 1;
+      if (hits / bandH >= 0.24) colActive[x] = 1;
     }
 
-    // Bridge tiny 1-2px gaps inside card, then find ALL wide horizontal spans (>= 20% width)
-    // This COMPLETELY ignores the 1-2px center dotted scissor line!
     const bridged = new Uint8Array(colActive);
     for (let x = 2; x < aw - 2; x++) {
       if (!bridged[x] && bridged[x - 1] && bridged[x + 1]) bridged[x] = 1;
@@ -431,7 +432,6 @@
 
     let fx1, fx2, bx1, bx2;
     if (spans.length >= 2) {
-      // Pick the leftmost wide block (Front) and rightmost wide block (Back)
       fx1 = spans[0].x1;
       fx2 = spans[0].x2;
       bx1 = spans[spans.length - 1].x1;
@@ -443,27 +443,27 @@
       bx2 = Math.floor(aw * 0.963);
     }
 
-    // Extra inward trim (+2px on 440px scale ≈ +4mm? no, ~1mm!) to cleanly eliminate outer white halo & gap
-    const trimSide = Math.max(2, Math.round(aw * 0.0045));
-    const trimVert = Math.max(1, Math.round(ah * 0.002));
-
     const fRect = {
-      sx: Math.max(0, Math.round((fx1 + trimSide) / scale)),
-      sy: Math.max(0, Math.round((ayTop + trimVert) / scale)),
-      sw: Math.max(40, Math.round((fx2 - fx1 - trimSide * 2) / scale)),
-      sh: Math.max(30, Math.round((ayBot - ayTop - trimVert * 2) / scale))
+      sx: Math.max(0, Math.round(fx1 / scale)),
+      sy: Math.max(0, Math.round(ayTop / scale)),
+      sw: Math.max(40, Math.round((fx2 - fx1) / scale)),
+      sh: Math.max(30, Math.round((ayBot - ayTop) / scale))
     };
     const bRect = {
-      sx: Math.max(0, Math.round((bx1 + trimSide) / scale)),
-      sy: Math.max(0, Math.round((ayTop + trimVert) / scale)),
-      sw: Math.max(40, Math.round((bx2 - bx1 - trimSide * 2) / scale)),
-      sh: Math.max(30, Math.round((ayBot - ayTop - trimVert * 2) / scale))
+      sx: Math.max(0, Math.round(bx1 / scale)),
+      sy: Math.max(0, Math.round(ayTop / scale)),
+      sw: Math.max(40, Math.round((bx2 - bx1) / scale)),
+      sh: Math.max(30, Math.round((ayBot - ayTop) / scale))
     };
 
-    // Stitch Front & Back EDGE-TO-EDGE (0px gap!) at 1700x536 (exact 17.12 x 5.40 cm ratio, fast & crisp!)
+    // Stitch Front & Back at exact 17.12 x 5.40 cm ratio (1712x540 @ 10px/mm)
+    // With crisp 2.4mm (24px) white center fold strip — folds cleanly on white paper just like Aadhaar!
     const outW = 1712;
     const outH = 540;
-    const halfW = 856;
+    const foldGapPx = 24; // 2.4 mm white folding gap in center
+    const cardW = (outW - foldGapPx) / 2; // 844px (84.4mm) each side
+    const rightStart = cardW + foldGapPx; // 868px
+
     const out = document.createElement('canvas');
     out.width = outW;
     out.height = outH;
@@ -473,13 +473,12 @@
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
 
-    // Draw Front on Left (0..856) and Back on Right (856..1712) — ZERO middle gap!
-    ctx.drawImage(pageCanvas, fRect.sx, fRect.sy, fRect.sw, fRect.sh, 0, 0, halfW, outH);
-    ctx.drawImage(pageCanvas, bRect.sx, bRect.sy, bRect.sw, bRect.sh, halfW, 0, halfW, outH);
+    ctx.drawImage(pageCanvas, fRect.sx, fRect.sy, fRect.sw, fRect.sh, 0, 0, cardW, outH);
+    ctx.drawImage(pageCanvas, bRect.sx, bRect.sy, bRect.sw, bRect.sh, rightStart, 0, cardW, outH);
 
-    // Thin subtle center fold guide (1px faint grey)
-    ctx.fillStyle = 'rgba(148,163,184,0.35)';
-    ctx.fillRect(halfW, 0, 1, outH);
+    // Subtle faint center fold hairline in middle of white gap
+    ctx.fillStyle = 'rgba(148,163,184,0.42)';
+    ctx.fillRect(Math.floor(outW / 2), 0, 1, outH);
 
     return {
       cardCanvas: out,
@@ -602,7 +601,7 @@
 
       syncCardPrintSlotUI();
       renderCardPrintA4();
-      showToast(slot.docType === 'voter' ? '🗳️ Voter ID (Zero-Gap PVC Size) ready!' : '🪪 Aadhaar Card ready!');
+      showToast(slot.docType === 'voter' ? '🗳️ Voter ID (Fold-Ready PVC Size) ready!' : '🪪 Aadhaar Card ready!');
     } catch (err) {
       console.error('CardPrint error:', err);
       showToast('Error reading file: ' + (err.message || 'Try another PDF/Image'));
@@ -618,7 +617,6 @@
 
     const page = await slot.pdfDoc.getPage(pageNum);
     const vp1 = page.getViewport({ scale: 1 });
-    // Fast 1750px max render (~40% faster on mobile while keeping crisp 300 DPI text!)
     const targetScale = Math.min(2.4, 1750 / Math.max(vp1.width, vp1.height));
     const vp = page.getViewport({ scale: Math.max(1.4, targetScale) });
 
@@ -629,7 +627,6 @@
     pctx.fillStyle = '#ffffff';
     pctx.fillRect(0, 0, pc.width, pc.height);
 
-    // Run PDF page render & text type detection IN PARALLEL!
     const renderTask = page.render({ canvasContext: pctx, viewport: vp }).promise;
     const typeTask = checkDocType ? detectPdfDocType(page) : Promise.resolve(null);
     const [, detectedType] = await Promise.all([renderTask, typeTask]);
