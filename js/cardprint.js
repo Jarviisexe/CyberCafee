@@ -59,6 +59,34 @@
     });
   }
 
+  // Silent background PDF.js preloader (NO progress popup on tab open!)
+  function silentPreloadPdfJs() {
+    try {
+      const pdfJsUrl = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+      const workerUrl = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+      if (window.pdfjsLib) {
+        if (!window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
+        }
+        return;
+      }
+      const loader = typeof window.loadScriptOnce === 'function'
+        ? window.loadScriptOnce(pdfJsUrl, false)
+        : new Promise((res, rej) => {
+            const s = document.createElement('script');
+            s.src = pdfJsUrl; s.async = true;
+            s.onload = res; s.onerror = rej;
+            document.head.appendChild(s);
+          });
+      loader.then(() => {
+        if (window.pdfjsLib && !window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
+        }
+        fetch(workerUrl, { mode: 'cors' }).catch(() => {});
+      }).catch(() => {});
+    } catch {}
+  }
+
   function refreshSlotThumb(slot) {
     if (!slot?.cardCanvas) {
       if (slot) slot.thumbDataUrl = '';
@@ -337,7 +365,7 @@
     return out;
   }
 
-  // ---------------- FULL-RES 1:1 BORDER SNIPER FOR VOTER ID (0px EXTRA WHITE MARGIN!) ----------------
+  // ---------------- FULL-RES 1:1 BORDER SNIPER FOR VOTER ID ----------------
   function refineVoterEdge1D(pctx, W, H, approxBox) {
     const pad = Math.max(12, Math.round(W * 0.015));
     const rx = Math.max(0, approxBox.x1 - pad);
@@ -352,7 +380,6 @@
       return img[i] < 241 || img[i + 1] < 241 || img[i + 2] < 241;
     };
 
-    // Sample middle 60% horizontally to find EXACT top & bottom grey border pixel row
     const hx1 = Math.floor(rw * 0.20), hx2 = Math.floor(rw * 0.80);
     const hSpan = Math.max(1, Math.floor((hx2 - hx1) / 3));
     let topY = 0;
@@ -369,7 +396,6 @@
       if (cnt / hSpan >= 0.45) { botY = ly; break; }
     }
 
-    // Sample middle 60% vertically to find EXACT left & right grey border pixel column
     const vy1 = Math.min(botY - 10, topY + Math.floor((botY - topY) * 0.20));
     const vy2 = Math.max(vy1 + 10, botY - Math.floor((botY - topY) * 0.20));
     const vSpan = Math.max(1, Math.floor((vy2 - vy1) / 2));
@@ -388,7 +414,6 @@
       if (cnt / vSpan >= 0.40) { rightX = lx; break; }
     }
 
-    // +1px bottom safety so bottom border & teal strip are 100% crisp, 0px outer white gap!
     return {
       x1: rx + leftX,
       y1: ry + topY,
@@ -498,7 +523,6 @@
       bx2 = Math.floor(aw * 0.963);
     }
 
-    // Refine BOTH Front and Back boxes directly on full-resolution pageCanvas (exact 1:1 card border lock!)
     const pctx = pageCanvas.getContext('2d', { willReadFrequently: true });
     const fRefined = refineVoterEdge1D(pctx, W, H, {
       x1: Math.round(fx1 / scale),
@@ -513,7 +537,6 @@
       y2: Math.round(ayBot / scale)
     });
 
-    // Unify top/bottom across Front & Back so both halves align cleanly at exact same height
     const fullY1 = Math.min(fRefined.y1, bRefined.y1);
     const fullY2 = Math.max(fRefined.y2, bRefined.y2);
 
@@ -530,11 +553,10 @@
       sh: Math.max(30, fullY2 - fullY1 + 1)
     };
 
-    // Exact 17.12 x 5.40 cm ratio (1712x540) with 2.4mm white center fold strip!
     const outW = 1712;
     const outH = 540;
-    const foldGapPx = 24; // 2.4mm white fold strip
-    const cardW = (outW - foldGapPx) / 2; // 844px (84.4mm) each
+    const foldGapPx = 24;
+    const cardW = (outW - foldGapPx) / 2;
     const rightStart = cardW + foldGapPx;
 
     const out = document.createElement('canvas');
@@ -549,7 +571,6 @@
     ctx.drawImage(pageCanvas, fRect.sx, fRect.sy, fRect.sw, fRect.sh, 0, 0, cardW, outH);
     ctx.drawImage(pageCanvas, bRect.sx, bRect.sy, bRect.sw, bRect.sh, rightStart, 0, cardW, outH);
 
-    // Subtle faint center fold guide in middle of 2.4mm white gap
     ctx.fillStyle = 'rgba(148,163,184,0.42)';
     ctx.fillRect(Math.floor(outW / 2), 0, 1, outH);
 
@@ -595,7 +616,6 @@
     const page = await slot.pdfDoc.getPage(pageNum);
     const vp1 = page.getViewport({ scale: 1 });
 
-    // Check docType first (~6ms) without contending with page.render()
     if (checkDocType) {
       const detectedType = await detectPdfDocType(page);
       if (slot._loadGen !== gen) return;
@@ -603,7 +623,7 @@
     }
     slot.docType = cpState.docType;
 
-    // STAGE 1: Fast Instant Preview (~1050px tall -> renders in ~120ms!)
+    // Stage 1: Instant preview (~1050px)
     const fastScale = Math.min(1.5, 1050 / Math.max(vp1.width, vp1.height));
     const vpFast = page.getViewport({ scale: Math.max(1.0, fastScale) });
     const pcFast = document.createElement('canvas');
@@ -623,12 +643,11 @@
     slot.cardCanvas = fastRes.cardCanvas;
     refreshSlotThumb(slot);
 
-    // Show preview IMMEDIATELY and close blocking progress modal!
     syncCardPrintSlotUI();
     renderCardPrintA4();
     setProgress(false);
 
-    // STAGE 2: Silent Background 300 DPI Upgrade (1850px) so exports are razor sharp!
+    // Stage 2: Silent background 300 DPI upgrade
     const hdScale = Math.min(2.5, 1850 / Math.max(vp1.width, vp1.height));
     if (hdScale > fastScale * 1.15) {
       setTimeout(async () => {
@@ -1309,12 +1328,9 @@
   }
 
   function initEvents() {
+    if (typeof window.setProgress === 'function') window.setProgress(false);
     injectCardPrintUpgrades();
-
-    // Pre-warm PDF.js silently so first PDF upload shows preview in ~0.2s!
-    if (typeof window.ensurePdfJs === 'function') {
-      setTimeout(() => { window.ensurePdfJs().catch(() => {}); }, 80);
-    }
+    silentPreloadPdfJs();
 
     const fileInput = document.getElementById('cpFileInput');
     const dropZone = document.getElementById('cpDropZone');
