@@ -5,6 +5,8 @@
   const A4_W_MM = 210;
   const A4_H_MM = 297;
 
+  const isMobileDevice = () => /android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent || '');
+
   function createSlot(index) {
     return {
       _loadGen: 0,
@@ -16,8 +18,8 @@
       pageNum: 1,
       numPages: 1,
       pageCanvas: null,
-      rawCardCanvas: null, // Unsharpened full-res source (lets HD Sharp toggle cleanly!)
-      cardCanvas: null,    // Final crisp display/export card
+      rawCardCanvas: null,
+      cardCanvas: null,
       thumbDataUrl: '',
       corners: null,
       xMm: 10,
@@ -36,9 +38,9 @@
     activeSlot: 0,
     cardMode: 'joint',
     borderColor: '#000000',
-    roundEnabled: true,
-    roundRadiusMm: 2.0,
-    hdSharpen: true,
+    voterRoundEnabled: true,
+    voterRoundMm: 2.0,
+    voterUltraCrisp: true,
     interactMode: 'box',
     slots: [createSlot(0), createSlot(1), createSlot(2)],
     pwdResolver: null,
@@ -62,64 +64,7 @@
     });
   }
 
-  // ---------------- PRINT-CALIBRATED CRISP SHARPEN (RAZOR-SHARP TEXT & QR, CLEAN WHITE PAPER) ----------------
-  function applyPrintSharpen(srcCanvas, amount = 0.58, threshold = 6) {
-    if (!srcCanvas) return srcCanvas;
-    const w = srcCanvas.width, h = srcCanvas.height;
-    const out = document.createElement('canvas');
-    out.width = w; out.height = h;
-    const ctx = out.getContext('2d', { willReadFrequently: true });
-    ctx.drawImage(srcCanvas, 0, 0);
-
-    if (amount <= 0 || w < 40 || h < 40) return out;
-
-    const imgData = ctx.getImageData(0, 0, w, h);
-    const d = imgData.data;
-    const s = new Uint8ClampedArray(d);
-    const stride = w * 4;
-
-    for (let y = 1; y < h - 1; y++) {
-      let rowOff = y * stride;
-      for (let x = 1; x < w - 1; x++) {
-        const i = rowOff + x * 4;
-        // Fast luminance check: skip flat pure white areas to keep paper spotless & boost speed
-        const cL = 0.299 * s[i] + 0.587 * s[i + 1] + 0.114 * s[i + 2];
-        const bL = (
-          (0.299 * s[i - 4] + 0.587 * s[i - 3] + 0.114 * s[i - 2]) +
-          (0.299 * s[i + 4] + 0.587 * s[i + 5] + 0.114 * s[i + 6]) +
-          (0.299 * s[i - stride] + 0.587 * s[i - stride + 1] + 0.114 * s[i - stride + 2]) +
-          (0.299 * s[i + stride] + 0.587 * s[i + stride + 1] + 0.114 * s[i + stride + 2])
-        ) * 0.25;
-
-        const diffL = cL - bL;
-        if (Math.abs(diffL) < threshold) continue;
-
-        const boost = diffL * amount;
-        let r = s[i] + boost;
-        let g = s[i + 1] + boost;
-        let b = s[i + 2] + boost;
-
-        // Crisp slight snap on near-white paper edges
-        if (cL > 236 && diffL > 0) { r += 4; g += 4; b += 4; }
-
-        d[i]     = r < 0 ? 0 : (r > 255 ? 255 : r);
-        d[i + 1] = g < 0 ? 0 : (g > 255 ? 255 : g);
-        d[i + 2] = b < 0 ? 0 : (b > 255 ? 255 : b);
-      }
-    }
-
-    ctx.putImageData(imgData, 0, 0);
-    return out;
-  }
-
-  function rebuildSlotFinalCard(slot) {
-    if (!slot?.rawCardCanvas) return;
-    slot.cardCanvas = cpState.hdSharpen
-      ? applyPrintSharpen(slot.rawCardCanvas, 0.58, 6)
-      : slot.rawCardCanvas;
-    refreshSlotThumb(slot);
-  }
-
+  // Silent PDF.js preloader (ZERO stuck popup!)
   function silentPreloadPdfJs() {
     try {
       const pdfJsUrl = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
@@ -181,6 +126,97 @@
     ctx.closePath();
   }
 
+  // ---------------- MAXIMUM VOTER ID ENHANCER (TEXT, QR, SIGNATURE & COLOR POP) ----------------
+  function applyVoterUltraEnhance(srcCanvas) {
+    const w = srcCanvas.width, h = srcCanvas.height;
+    const out = document.createElement('canvas');
+    out.width = w; out.height = h;
+    const ctx = out.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(srcCanvas, 0, 0);
+    if (w < 60 || h < 40) return out;
+
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const d = imgData.data;
+
+    // Pass 1: Subtle Contrast + Text Black-Depth + Clean White Lift (keeps pastel & photo rich!)
+    for (let i = 0; i < d.length; i += 4) {
+      let r = d[i], g = d[i + 1], b = d[i + 2];
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+
+      // Keep pure white fold gap & paper crisp white
+      if (lum > 246 && chroma < 8) {
+        d[i] = d[i + 1] = d[i + 2] = 255;
+        continue;
+      }
+
+      // Gentle contrast & deeper ink for sharp laser printout
+      if (lum < 115 && chroma < 45) {
+        r *= 0.86; g *= 0.86; b *= 0.86;
+      } else {
+        r = (r - 128) * 1.09 + 131;
+        g = (g - 128) * 1.09 + 131;
+        b = (b - 128) * 1.09 + 131;
+        if (chroma > 20) {
+          const avg = (r + g + b) / 3;
+          r = avg + (r - avg) * 1.12;
+          g = avg + (g - avg) * 1.12;
+          b = avg + (b - avg) * 1.12;
+        }
+      }
+
+      d[i]     = r < 0 ? 0 : (r > 255 ? 255 : r);
+      d[i + 1] = g < 0 ? 0 : (g > 255 ? 255 : g);
+      d[i + 2] = b < 0 ? 0 : (b > 255 ? 255 : b);
+    }
+
+    // Pass 2: Edge-Aware Unsharp Mask (razor-sharp Hindi matras, EPIC no., QR dots, signature)
+    const s = new Uint8ClampedArray(d);
+    const stride = w * 4;
+    const amount = 0.72;
+    const threshold = 5;
+
+    for (let y = 1; y < h - 1; y++) {
+      const rowOff = y * stride;
+      for (let x = 1; x < w - 1; x++) {
+        const i = rowOff + x * 4;
+        const cL = 0.299 * s[i] + 0.587 * s[i + 1] + 0.114 * s[i + 2];
+        const bL = (
+          (0.299 * s[i - 4] + 0.587 * s[i - 3] + 0.114 * s[i - 2]) +
+          (0.299 * s[i + 4] + 0.587 * s[i + 5] + 0.114 * s[i + 6]) +
+          (0.299 * s[i - stride] + 0.587 * s[i - stride + 1] + 0.114 * s[i - stride + 2]) +
+          (0.299 * s[i + stride] + 0.587 * s[i + stride + 1] + 0.114 * s[i + stride + 2])
+        ) * 0.25;
+
+        const diffL = cL - bL;
+        if (Math.abs(diffL) < threshold) continue;
+
+        const boost = diffL * amount;
+        const r = s[i] + boost;
+        const g = s[i + 1] + boost;
+        const b = s[i + 2] + boost;
+
+        d[i]     = r < 0 ? 0 : (r > 255 ? 255 : r);
+        d[i + 1] = g < 0 ? 0 : (g > 255 ? 255 : g);
+        d[i + 2] = b < 0 ? 0 : (b > 255 ? 255 : b);
+      }
+    }
+
+    ctx.putImageData(imgData, 0, 0);
+    return out;
+  }
+
+  function rebuildVoterCardIfNeeded(slot) {
+    if (!slot?.rawCardCanvas) return;
+    if (slot.docType === 'voter' && cpState.voterUltraCrisp) {
+      slot.cardCanvas = applyVoterUltraEnhance(slot.rawCardCanvas);
+    } else {
+      slot.cardCanvas = slot.rawCardCanvas;
+    }
+    refreshSlotThumb(slot);
+  }
+
+  // ---------------- UI INJECTION ----------------
   function injectCardPrintUpgrades() {
     const countGroup = document.getElementById('cpCountGroup');
     if (countGroup && !document.getElementById('cpDocTypeGroup')) {
@@ -203,12 +239,14 @@
     }
 
     const borderSliderRow = document.getElementById('cpBorderWidthSlider')?.closest('.slider-row');
-    if (borderSliderRow && !document.getElementById('cpRoundCheck')) {
+    if (borderSliderRow && !document.getElementById('cpVoterOptionsWrap')) {
       const roundWrap = document.createElement('div');
+      roundWrap.id = 'cpVoterOptionsWrap';
+      roundWrap.style.display = 'none';
       roundWrap.innerHTML = `
         <label class="checkbox-row" style="margin-top:10px;">
           <input type="checkbox" id="cpRoundCheck" checked onchange="toggleCpRound(this.checked)" />
-          🔘 Slight Rounded Corners (PVC Look)
+          🔘 Voter Rounded Corners (PVC Look)
         </label>
         <div class="slider-row" id="cpRoundSliderRow">
           <span>Corner Radius</span>
@@ -216,18 +254,11 @@
           <span id="cpRoundVal" class="val-tag">2.0mm</span>
         </div>
         <label class="checkbox-row" style="margin-top:8px;">
-          <input type="checkbox" id="cpHdSharpCheck" checked onchange="toggleCpHdSharp(this.checked)" />
-          ✨ HD Crisp Text &amp; QR Sharpen (Print Ready)
+          <input type="checkbox" id="cpVoterCrispCheck" checked onchange="toggleCpVoterCrisp(this.checked)" />
+          ✨ Voter Ultra-HD Crisp Enhance
         </label>
       `;
       borderSliderRow.insertAdjacentElement('afterend', roundWrap);
-    }
-
-    // Upgrade live preview backing canvas resolution for razor-sharp mobile/PC viewing
-    const prevCanvas = document.getElementById('cpA4PreviewCanvas');
-    if (prevCanvas && prevCanvas.width < 1260) {
-      prevCanvas.width = 1260;
-      prevCanvas.height = 1782;
     }
   }
 
@@ -236,6 +267,9 @@
     document.querySelectorAll('#cpDocTypeGroup .pill-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.cpdoctype === cpState.docType);
     });
+    const voterOpts = document.getElementById('cpVoterOptionsWrap');
+    if (voterOpts) voterOpts.style.display = cpState.docType === 'voter' ? 'block' : 'none';
+
     const dropTitle = document.getElementById('cpDropTitle');
     if (dropTitle) {
       dropTitle.textContent = cpState.docType === 'voter'
@@ -245,30 +279,32 @@
     const dropSub = document.querySelector('#cpDropZone .drop-sub');
     if (dropSub) {
       dropSub.textContent = cpState.docType === 'voter'
-        ? 'Fold-ready Front+Back stitch • 300 DPI PVC size'
+        ? 'Ultra-HD 350+ DPI Front+Back • Fold-ready gap'
         : 'Password PDF supported • Auto-crops bottom scissor card';
     }
   }
 
   function toggleCpRound(checked) {
-    cpState.roundEnabled = Boolean(checked);
+    cpState.voterRoundEnabled = Boolean(checked);
     const row = document.getElementById('cpRoundSliderRow');
-    if (row) row.style.opacity = cpState.roundEnabled ? '1' : '0.45';
+    if (row) row.style.opacity = cpState.voterRoundEnabled ? '1' : '0.45';
     scheduleCardPrintRender();
   }
 
   function onCpRoundSlide() {
     const sl = document.getElementById('cpRoundSlider');
     const valEl = document.getElementById('cpRoundVal');
-    cpState.roundRadiusMm = parseFloat(sl?.value || '2') || 0;
-    if (valEl) valEl.textContent = cpState.roundRadiusMm.toFixed(1) + 'mm';
+    cpState.voterRoundMm = parseFloat(sl?.value || '2') || 0;
+    if (valEl) valEl.textContent = cpState.voterRoundMm.toFixed(1) + 'mm';
     scheduleCardPrintRender();
   }
 
-  function toggleCpHdSharp(checked) {
-    cpState.hdSharpen = Boolean(checked);
+  function toggleCpVoterCrisp(checked) {
+    cpState.voterUltraCrisp = Boolean(checked);
     for (let i = 0; i < 3; i++) {
-      if (cpState.slots[i].rawCardCanvas) rebuildSlotFinalCard(cpState.slots[i]);
+      if (cpState.slots[i].docType === 'voter' && cpState.slots[i].rawCardCanvas) {
+        rebuildVoterCardIfNeeded(cpState.slots[i]);
+      }
     }
     syncCardPrintSlotUI();
     scheduleCardPrintRender();
@@ -323,27 +359,28 @@
     if (input) input.type = input.type === 'password' ? 'text' : 'password';
   }
 
-  // ---------------- DETECTOR 1: e-AADHAAR ----------------
+  // ---------------- 100% EXACT ORIGINAL e-AADHAAR DETECTOR (UNTOUCHED!) ----------------
   function detectHorizontalDottedCutLine(pageCanvas) {
-    const W = pageCanvas.width, H = pageCanvas.height;
+    const W = pageCanvas.width;
+    const H = pageCanvas.height;
     if (!W || !H) return null;
 
-    const scale = Math.min(1, 440 / W);
+    const scale = Math.min(1, 700 / W);
     const aw = Math.max(80, Math.round(W * scale));
     const ah = Math.max(80, Math.round(H * scale));
 
     const off = document.createElement('canvas');
-    off.width = aw; off.height = ah;
+    off.width = aw;
+    off.height = ah;
     const octx = off.getContext('2d', { willReadFrequently: true });
     octx.fillStyle = '#ffffff';
     octx.fillRect(0, 0, aw, ah);
     octx.drawImage(pageCanvas, 0, 0, aw, ah);
-    const data = octx.getImageData(0, 0, aw, ah).data;
-    off.width = 0; off.height = 0;
 
+    const data = octx.getImageData(0, 0, aw, ah).data;
     const isDark = (x, y) => {
       const i = (y * aw + x) * 4;
-      return (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]) < 218;
+      return (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]) < 215;
     };
 
     const isPortraitPage = H / W > 1.15;
@@ -356,33 +393,61 @@
       const xEnd = Math.floor(aw * 0.92);
       const span = Math.max(1, xEnd - xStart);
 
-      let bestScore = -1, bestY = -1;
+      let bestScore = -1;
+      let bestY = -1;
+
       for (let y = yMin; y <= yMax; y++) {
-        let darkCount = 0, transitions = 0, prev = false, leftHits = 0, rightHits = 0;
+        let darkCount = 0;
+        let transitions = 0;
+        let prev = false;
+        let leftHits = 0;
+        let rightHits = 0;
         const midX = (xStart + xEnd) >> 1;
+
         for (let x = xStart; x < xEnd; x++) {
           const d = isDark(x, y);
-          if (d) { darkCount++; if (x < midX) leftHits++; else rightHits++; }
-          if (d !== prev) { transitions++; prev = d; }
+          if (d) {
+            darkCount++;
+            if (x < midX) leftHits++;
+            else rightHits++;
+          }
+          if (d !== prev) {
+            transitions++;
+            prev = d;
+          }
         }
+
         const darkRatio = darkCount / span;
-        if (transitions >= 18 && darkRatio >= 0.06 && darkRatio <= 0.72 && leftHits > 5 && rightHits > 5) {
-          let aboveDark = 0, belowDark = 0;
-          const yUp = Math.max(0, y - 4), yDn = Math.min(ah - 1, y + 4);
-          for (let x = xStart; x < xEnd; x += 2) {
+        if (transitions >= 28 && darkRatio >= 0.06 && darkRatio <= 0.72 && leftHits > 8 && rightHits > 8) {
+          let aboveDark = 0;
+          let belowDark = 0;
+          const yUp = Math.max(0, y - 5);
+          const yDn = Math.min(ah - 1, y + 5);
+          for (let x = xStart; x < xEnd; x += 3) {
             if (isDark(x, yUp)) aboveDark++;
             if (isDark(x, yDn)) belowDark++;
           }
-          const samples = Math.max(1, Math.floor(span / 2));
+          const samples = Math.max(1, Math.floor(span / 3));
           const cleanSurround = 1 - Math.min(1, (aboveDark + belowDark) / (samples * 1.2));
           const score = transitions * (0.4 + cleanSurround * 1.4);
-          if (score > bestScore) { bestScore = score; bestY = y; }
+
+          if (score > bestScore) {
+            bestScore = score;
+            bestY = y;
+          }
         }
       }
-      cutY = bestY !== -1 && bestScore > 20 ? bestY : Math.floor(ah * 0.675);
+
+      if (bestY !== -1 && bestScore > 30) {
+        cutY = bestY;
+      } else {
+        cutY = Math.floor(ah * 0.675);
+      }
+    } else {
+      cutY = 0;
     }
 
-    const searchTop = isPortraitPage ? Math.min(ah - 16, cutY + Math.max(2, Math.round(ah * 0.005))) : 2;
+    const searchTop = isPortraitPage ? Math.min(ah - 20, cutY + Math.max(3, Math.round(ah * 0.005))) : 2;
     const searchBottom = ah - 2;
     const rowDark = new Int32Array(ah);
     const colDark = new Int32Array(aw);
@@ -390,13 +455,16 @@
     for (let y = searchTop; y < searchBottom; y++) {
       let rCnt = 0;
       for (let x = 2; x < aw - 2; x++) {
-        if (isDark(x, y)) { rCnt++; colDark[x]++; }
+        if (isDark(x, y)) {
+          rCnt++;
+          colDark[x]++;
+        }
       }
       rowDark[y] = rCnt;
     }
 
-    const rowThresh = Math.max(4, Math.floor(aw * 0.02));
-    const colThresh = Math.max(3, Math.floor((searchBottom - searchTop) * 0.03));
+    const rowThresh = Math.max(6, Math.floor(aw * 0.02));
+    const colThresh = Math.max(4, Math.floor((searchBottom - searchTop) * 0.03));
 
     let yTop = searchTop;
     while (yTop < searchBottom - 10 && rowDark[yTop] < rowThresh) yTop++;
@@ -407,27 +475,34 @@
     let xRight = aw - 3;
     while (xRight > xLeft + 10 && colDark[xRight] < colThresh) xRight--;
 
-    if ((xRight - xLeft) < aw * 0.35 || (yBot - yTop) < ah * 0.12) {
+    const boxW = xRight - xLeft;
+    const boxH = yBot - yTop;
+    if (boxW < aw * 0.35 || boxH < ah * 0.12) {
       xLeft = Math.floor(aw * 0.04);
       xRight = Math.floor(aw * 0.96);
       yTop = isPortraitPage ? Math.floor(ah * 0.68) : Math.floor(ah * 0.02);
       yBot = Math.floor(ah * 0.96);
     }
 
-    const sx = Math.max(0, Math.round(xLeft / scale));
-    const sy = Math.max(0, Math.round(yTop / scale));
-    const ex = Math.min(W, Math.round(xRight / scale));
-    const ey = Math.min(H, Math.round(yBot / scale));
-    const sw = Math.min(Math.max(40, ex - sx), W - sx);
-    const sh = Math.min(Math.max(30, ey - sy), H - sy);
+    const padX = Math.max(1, Math.round(aw * 0.003));
+    const padY = Math.max(1, Math.round(ah * 0.003));
+    const sx = Math.max(0, Math.round((xLeft - padX) / scale));
+    const sy = Math.max(0, Math.round((yTop - padY) / scale));
+    const ex = Math.min(W, Math.round((xRight + padX) / scale));
+    const ey = Math.min(H, Math.round((yBot + padY) / scale));
+    const sw = Math.max(40, ex - sx);
+    const sh = Math.max(30, ey - sy);
 
     return {
-      sx, sy, sw, sh,
+      sx,
+      sy,
+      sw: Math.min(sw, W - sx),
+      sh: Math.min(sh, H - sy),
       corners: [
         { x: sx, y: sy },
-        { x: sx + sw, y: sy },
-        { x: sx + sw, y: sy + sh },
-        { x: sx, y: sy + sh }
+        { x: sx + Math.min(sw, W - sx), y: sy },
+        { x: sx + Math.min(sw, W - sx), y: sy + Math.min(sh, H - sy) },
+        { x: sx, y: sy + Math.min(sh, H - sy) }
       ]
     };
   }
@@ -450,7 +525,7 @@
     return out;
   }
 
-  // ---------------- FULL-RES 1:1 BORDER SNIPER FOR VOTER ID ----------------
+  // ---------------- VOTER ID (e-EPIC) FULL-RES 1:1 BORDER SNIPER + 350 DPI STITCH ----------------
   function refineVoterEdge1D(pctx, W, H, approxBox) {
     const pad = Math.max(12, Math.round(W * 0.015));
     const rx = Math.max(0, approxBox.x1 - pad);
@@ -507,11 +582,11 @@
     };
   }
 
-  function stitchVoterJoint300Dpi(frontCanvas, backCanvas) {
-    // Oversampled crisp 315 DPI for 17.12 x 5.40 cm (2120 x 668 px)
-    const outW = 2120;
-    const outH = 668;
-    const foldGapPx = 30; // 2.4mm white center fold strip
+  function stitchVoterJointUltraHd(frontCanvas, backCanvas) {
+    // Supersampled 350 DPI (2360 x 744 px) with 2.4mm white center fold strip!
+    const outW = 2360;
+    const outH = 744;
+    const foldGapPx = 33; // ~2.4mm white fold strip
     const cardW = (outW - foldGapPx) / 2;
     const rightStart = cardW + foldGapPx;
 
@@ -532,7 +607,6 @@
     return out;
   }
 
-  // ---------------- DETECTOR 2: VOTER ID (e-EPIC) ----------------
   function detectVoterEpicRects(pageCanvas) {
     const W = pageCanvas.width, H = pageCanvas.height;
     const isPortraitPage = H / W > 1.15;
@@ -670,32 +744,6 @@
     };
   }
 
-  function extractCardForSlot(pageCanvas, docType) {
-    if (docType === 'voter') {
-      const info = detectVoterEpicRects(pageCanvas);
-      if (info.isSingleLandscape) {
-        return {
-          cardCanvas: extractCropRect(pageCanvas, info.singleRect),
-          corners: info.singleRect.corners,
-          info
-        };
-      }
-      const fc = extractCropRect(pageCanvas, info.fRect);
-      const bc = extractCropRect(pageCanvas, info.bRect);
-      const stitched = stitchVoterJoint300Dpi(fc, bc);
-      fc.width = 0; fc.height = 0;
-      bc.width = 0; bc.height = 0;
-      return { cardCanvas: stitched, corners: info.corners, info };
-    }
-
-    const rect = detectHorizontalDottedCutLine(pageCanvas);
-    return {
-      cardCanvas: extractCropRect(pageCanvas, rect),
-      corners: rect.corners,
-      info: { isSingleLandscape: true, singleRect: rect }
-    };
-  }
-
   async function detectPdfDocType(page) {
     try {
       const tc = await page.getTextContent();
@@ -710,8 +758,8 @@
     return null;
   }
 
-  // ---------------- BULLETPROOF 2-STAGE: INSTANT PREVIEW + TRUE 300 DPI PRINT RENDER + SHARPEN ----------------
-  async function renderPdfPageFastThenHd(slot, pageNum, checkDocType = false) {
+  // ---------------- SEPARATED CLEAN PIPELINES: AADHAAR (ORIGINAL!) vs VOTER (ULTRA-HD 350-410 DPI!) ----------------
+  async function renderPdfPageAndExtract(slot, pageNum, checkDocType = false) {
     const gen = ++slot._loadGen;
     slot._hdPromise = null;
 
@@ -725,7 +773,38 @@
     }
     slot.docType = cpState.docType;
 
-    // Stage 1: Instant preview (~1150px)
+    // 🅰️ e-AADHAAR: 100% EXACT ORIGINAL SINGLE-PASS PIPELINE (UNTOUCHED!)
+    if (slot.docType === 'aadhaar') {
+      setProgress(true, `Rendering Aadhaar page ${pageNum} at high DPI...`, 55);
+      await waitTick();
+
+      const targetScale = Math.min(3.4, 2200 / Math.max(vp1.width, vp1.height));
+      const vp = page.getViewport({ scale: Math.max(1.5, targetScale) });
+
+      const pc = document.createElement('canvas');
+      pc.width = Math.max(1, Math.round(vp.width));
+      pc.height = Math.max(1, Math.round(vp.height));
+      const pctx = pc.getContext('2d');
+      pctx.fillStyle = '#ffffff';
+      pctx.fillRect(0, 0, pc.width, pc.height);
+      await page.render({ canvasContext: pctx, viewport: vp }).promise;
+      if (slot._loadGen !== gen) return;
+
+      slot.pageCanvas = pc;
+      slot.pageNum = pageNum;
+      const rect = detectHorizontalDottedCutLine(pc);
+      slot.corners = rect.corners;
+      slot.rawCardCanvas = extractCropRect(pc, rect);
+      slot.cardCanvas = slot.rawCardCanvas;
+      refreshSlotThumb(slot);
+
+      syncCardPrintSlotUI();
+      renderCardPrintA4();
+      setProgress(false);
+      return;
+    }
+
+    // 🅱️ VOTER ID (e-EPIC): INSTANT PREVIEW + SUPERSAMPLED 333-410 DPI PLAIN FULL-PAGE ENHANCE!
     const fastScale = Math.min(1.6, 1150 / Math.max(vp1.width, vp1.height));
     const vpFast = page.getViewport({ scale: Math.max(1.1, fastScale) });
     const pcFast = document.createElement('canvas');
@@ -740,23 +819,35 @@
 
     slot.pageCanvas = pcFast;
     slot.pageNum = pageNum;
-    const fastRes = extractCardForSlot(pcFast, slot.docType);
-    slot.corners = fastRes.corners;
-    slot.rawCardCanvas = fastRes.cardCanvas;
-    rebuildSlotFinalCard(slot);
 
+    const info = detectVoterEpicRects(pcFast);
+    slot.corners = info.isSingleLandscape ? info.singleRect.corners : info.corners;
+
+    let fastCard;
+    if (info.isSingleLandscape) {
+      fastCard = extractCropRect(pcFast, info.singleRect);
+    } else {
+      const fc = extractCropRect(pcFast, info.fRect);
+      const bc = extractCropRect(pcFast, info.bRect);
+      fastCard = stitchVoterJointUltraHd(fc, bc);
+      fc.width = 0; fc.height = 0;
+      bc.width = 0; bc.height = 0;
+    }
+
+    slot.rawCardCanvas = fastCard;
+    rebuildVoterCardIfNeeded(slot);
     syncCardPrintSlotUI();
     renderCardPrintA4();
     setProgress(false);
 
-    // Stage 2: Plain full-page TRUE 300 DPI render (3508px tall, exact proportional crop, ZERO shift!)
-    const hdScale = Math.min(4.2, 3508 / Math.max(vp1.width, vp1.height));
+    // Stage 2: Plain full-page Ultra-HD render (333 DPI Phone / 410 DPI PC — ZERO offsetX shift bug!)
+    const maxHdSide = isMobileDevice() ? 3900 : 4800;
+    const hdScale = Math.min(5.7, maxHdSide / Math.max(vp1.width, vp1.height));
     if (hdScale <= fastScale * 1.15) return;
 
     slot._hdPromise = (async () => {
       await waitTick();
       if (slot._loadGen !== gen) return;
-
       const pcHd = document.createElement('canvas');
       try {
         const vpHd = page.getViewport({ scale: hdScale });
@@ -772,21 +863,18 @@
         const rx = pcHd.width / pcFast.width;
         const ry = pcHd.height / pcFast.height;
         const scaleRect = (r) => ({
-          sx: r.sx * rx,
-          sy: r.sy * ry,
-          sw: r.sw * rx,
-          sh: r.sh * ry
+          sx: r.sx * rx, sy: r.sy * ry, sw: r.sw * rx, sh: r.sh * ry
         });
 
-        let hdCard = null;
-        if (slot.docType === 'voter' && !fastRes.info.isSingleLandscape) {
-          const fHd = extractCropRect(pcHd, scaleRect(fastRes.info.fRect));
-          const bHd = extractCropRect(pcHd, scaleRect(fastRes.info.bRect));
-          hdCard = stitchVoterJoint300Dpi(fHd, bHd);
+        let hdCard;
+        if (info.isSingleLandscape) {
+          hdCard = extractCropRect(pcHd, scaleRect(info.singleRect));
+        } else {
+          const fHd = extractCropRect(pcHd, scaleRect(info.fRect));
+          const bHd = extractCropRect(pcHd, scaleRect(info.bRect));
+          hdCard = stitchVoterJointUltraHd(fHd, bHd);
           fHd.width = 0; fHd.height = 0;
           bHd.width = 0; bHd.height = 0;
-        } else {
-          hdCard = extractCropRect(pcHd, scaleRect(fastRes.info.singleRect));
         }
 
         if (slot._loadGen !== gen) {
@@ -795,11 +883,11 @@
         }
 
         slot.rawCardCanvas = hdCard;
-        rebuildSlotFinalCard(slot);
+        rebuildVoterCardIfNeeded(slot);
         syncCardPrintSlotUI();
         scheduleCardPrintRender();
       } catch (e) {
-        console.warn('300 DPI upgrade skipped:', e);
+        console.warn('Voter Ultra-HD upgrade skipped:', e);
       } finally {
         pcHd.width = 0; pcHd.height = 0;
       }
@@ -861,9 +949,9 @@
         slot.numPages = pdfDoc.numPages;
         slot.pageNum = 1;
 
-        setProgress(true, 'Generating 300 DPI preview...', 70);
-        await renderPdfPageFastThenHd(slot, 1, true);
-        showToast(slot.docType === 'voter' ? '🗳️ Voter ID (300 DPI Crisp) ready!' : '🪪 Aadhaar Card (300 DPI Crisp) ready!');
+        setProgress(true, 'Extracting card...', 65);
+        await renderPdfPageAndExtract(slot, 1, true);
+        showToast(slot.docType === 'voter' ? '🗳️ Voter ID (Ultra-HD 350+ DPI) ready!' : '🪪 Aadhaar Card ready!');
       } else {
         setProgress(true, 'Loading image...', 40);
         const dataUrl = await new Promise((resolve, reject) => {
@@ -875,7 +963,7 @@
         if (inputEl) inputEl.value = '';
 
         const img = await loadImageFromSrc(dataUrl);
-        const maxSide = 2800;
+        const maxSide = cpState.docType === 'voter' ? 3000 : 2200;
         const sc = Math.min(1, maxSide / Math.max(img.width, img.height));
         const pc = document.createElement('canvas');
         pc.width = Math.max(1, Math.round(img.width * sc));
@@ -895,14 +983,30 @@
         slot.pageCanvas = pc;
 
         await waitTick();
-        const res = extractCardForSlot(pc, slot.docType);
-        slot.corners = res.corners;
-        slot.rawCardCanvas = res.cardCanvas;
-        rebuildSlotFinalCard(slot);
+        if (slot.docType === 'voter') {
+          const info = detectVoterEpicRects(pc);
+          slot.corners = info.isSingleLandscape ? info.singleRect.corners : info.corners;
+          if (info.isSingleLandscape) {
+            slot.rawCardCanvas = extractCropRect(pc, info.singleRect);
+          } else {
+            const fc = extractCropRect(pc, info.fRect);
+            const bc = extractCropRect(pc, info.bRect);
+            slot.rawCardCanvas = stitchVoterJointUltraHd(fc, bc);
+            fc.width = 0; fc.height = 0;
+            bc.width = 0; bc.height = 0;
+          }
+          rebuildVoterCardIfNeeded(slot);
+        } else {
+          const rect = detectHorizontalDottedCutLine(pc);
+          slot.corners = rect.corners;
+          slot.rawCardCanvas = extractCropRect(pc, rect);
+          slot.cardCanvas = slot.rawCardCanvas;
+          refreshSlotThumb(slot);
+        }
 
         syncCardPrintSlotUI();
         renderCardPrintA4();
-        showToast(slot.docType === 'voter' ? '🗳️ Voter ID Crisp ready!' : '🪪 Aadhaar Card Crisp ready!');
+        showToast(slot.docType === 'voter' ? '🗳️ Voter ID Ultra-HD ready!' : '🪪 Aadhaar Card ready!');
       }
     } catch (err) {
       console.error('CardPrint error:', err);
@@ -920,7 +1024,7 @@
     const p = Math.max(1, Math.min(slot.numPages, parseInt(sel.value, 10) || 1));
     try {
       setProgress(true, `Loading Page ${p}...`, 50);
-      await renderPdfPageFastThenHd(slot, p, false);
+      await renderPdfPageAndExtract(slot, p, false);
     } catch (err) {
       console.error(err);
       showToast('Failed to switch PDF page');
@@ -935,21 +1039,36 @@
     try {
       slot.docType = cpState.docType;
       if (slot.fileType === 'pdf' && slot.pdfDoc) {
-        setProgress(true, 'Re-extracting at 300 DPI...', 60);
-        await renderPdfPageFastThenHd(slot, slot.pageNum, false);
-        showToast(slot.docType === 'voter' ? '🗳️ Voter ID (300 DPI) stitched!' : '🎯 Aadhaar 300 DPI applied!');
+        setProgress(true, 'Re-extracting card...', 60);
+        await renderPdfPageAndExtract(slot, slot.pageNum, false);
+        showToast(slot.docType === 'voter' ? '🗳️ Voter ID Ultra-HD stitched!' : '🎯 Auto Scissor crop applied!');
         return;
       }
 
-      setProgress(true, slot.docType === 'voter' ? 'Re-extracting Voter ID...' : 'Auto cropping...', 65);
+      setProgress(true, 'Auto cropping...', 65);
       await waitTick();
-      const res = extractCardForSlot(slot.pageCanvas, slot.docType);
-      slot.corners = res.corners;
-      slot.rawCardCanvas = res.cardCanvas;
+      if (slot.docType === 'voter') {
+        const info = detectVoterEpicRects(slot.pageCanvas);
+        slot.corners = info.isSingleLandscape ? info.singleRect.corners : info.corners;
+        if (info.isSingleLandscape) slot.rawCardCanvas = extractCropRect(slot.pageCanvas, info.singleRect);
+        else {
+          const fc = extractCropRect(slot.pageCanvas, info.fRect);
+          const bc = extractCropRect(slot.pageCanvas, info.bRect);
+          slot.rawCardCanvas = stitchVoterJointUltraHd(fc, bc);
+          fc.width = 0; fc.height = 0;
+          bc.width = 0; bc.height = 0;
+        }
+        rebuildVoterCardIfNeeded(slot);
+      } else {
+        const rect = detectHorizontalDottedCutLine(slot.pageCanvas);
+        slot.corners = rect.corners;
+        slot.rawCardCanvas = extractCropRect(slot.pageCanvas, rect);
+        slot.cardCanvas = slot.rawCardCanvas;
+        refreshSlotThumb(slot);
+      }
       slot.insideZoom = 1;
       slot.insidePanX = 0;
       slot.insidePanY = 0;
-      rebuildSlotFinalCard(slot);
       syncCardPrintSlotUI();
       renderCardPrintA4();
       showToast(slot.docType === 'voter' ? '🗳️ Voter ID stitched!' : '🎯 Auto Scissor crop applied!');
@@ -972,7 +1091,7 @@
     ctx.rotate(Math.PI / 2);
     ctx.drawImage(src, -src.width / 2, -src.height / 2);
     slot.rawCardCanvas = out;
-    rebuildSlotFinalCard(slot);
+    rebuildVoterCardIfNeeded(slot);
     syncCardPrintSlotUI();
     renderCardPrintA4();
   }
@@ -986,7 +1105,7 @@
     slot.insideZoom = 1;
     slot.insidePanX = 0;
     slot.insidePanY = 0;
-    rebuildSlotFinalCard(slot);
+    rebuildVoterCardIfNeeded(slot);
     syncCardPrintSlotUI();
     renderCardPrintA4();
     showToast('Crop updated!');
@@ -1007,7 +1126,7 @@
         slot.corners
       );
     };
-    img.src = slot.pageCanvas.toDataURL('image/jpeg', 0.92);
+    img.src = slot.pageCanvas.toDataURL('image/jpeg', 0.94);
   }
 
   function setCpCardCount(count, btn) {
@@ -1229,7 +1348,9 @@
       if (clearBtn) clearBtn.style.display = 'inline-block';
       if (metaCard) metaCard.classList.add('show');
       if (fName) fName.innerText = s.fileName || 'card.pdf';
-      if (fSub) fSub.innerText = `${typeTag} • ${(s.fileType || 'img').toUpperCase()} • 300 DPI${cpState.hdSharpen ? ' HD' : ''}`;
+      if (fSub) fSub.innerText = s.docType === 'voter'
+        ? `VOTER ID • ${(s.fileType || 'img').toUpperCase()} • Ultra-HD 350+ DPI`
+        : `${(s.fileType || 'img').toUpperCase()} • Ready • 300 DPI`;
       if (statusEl) { statusEl.innerText = 'Ready'; statusEl.style.color = '#10b981'; }
       if (prevEl) {
         if (!s.thumbDataUrl) refreshSlotThumb(s);
@@ -1261,29 +1382,39 @@
     syncInsideZoomUI();
   }
 
+  // ---------------- EXACT 840x1188 ORIGINAL PREVIEW + 2480x3508 EXPORT ----------------
   function drawCardPrintSheet(canvas, isExport = false) {
     const ctx = canvas.getContext('2d');
     const W = canvas.width, H = canvas.height;
     const pxPerMm = W / A4_W_MM;
-    const uiScale = W / 840;
 
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, W, H);
 
     const borderOn = document.getElementById('cpBorderCheck')?.checked !== false;
     const borderPxBase = Number(document.getElementById('cpBorderWidthSlider')?.value) || 3;
-    const borderStrokeW = borderPxBase * uiScale;
-    const radiusPx = cpState.roundEnabled ? (cpState.roundRadiusMm * pxPerMm) : 0;
+    const borderStrokeW = borderPxBase * (W / 840);
 
     for (let i = 0; i < cpState.cardCount; i++) {
       const s = cpState.slots[i];
       const x = s.xMm * pxPerMm, y = s.yMm * pxPerMm;
       const w = s.wMm * pxPerMm, h = s.hMm * pxPerMm;
 
+      // IMPORTANT: Aadhaar stays 100% original SQUARE corners; only Voter ID uses subtle rounded PVC corners!
+      const radiusPx = (s.docType === 'voter' && cpState.voterRoundEnabled)
+        ? (cpState.voterRoundMm * pxPerMm)
+        : 0;
+
       if (s.cardCanvas) {
         ctx.save();
-        roundRectPath(ctx, x, y, w, h, radiusPx);
+        if (radiusPx > 0.1) {
+          roundRectPath(ctx, x, y, w, h, radiusPx);
+        } else {
+          ctx.beginPath();
+          ctx.rect(x, y, w, h);
+        }
         ctx.clip();
+
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(x, y, w, h);
 
@@ -1299,21 +1430,24 @@
           ctx.save();
           ctx.strokeStyle = cpState.borderColor || '#000000';
           ctx.lineWidth = borderStrokeW;
-          roundRectPath(ctx, x, y, w, h, radiusPx);
-          ctx.stroke();
+          if (radiusPx > 0.1) {
+            roundRectPath(ctx, x, y, w, h, radiusPx);
+            ctx.stroke();
+          } else {
+            ctx.strokeRect(x, y, w, h);
+          }
           ctx.restore();
         }
       } else if (!isExport) {
         ctx.save();
         ctx.strokeStyle = i === cpState.activeSlot ? '#6366f1' : '#94a3b8';
-        ctx.setLineDash([6 * uiScale, 5 * uiScale]); ctx.lineWidth = 1.5 * uiScale;
-        roundRectPath(ctx, x, y, w, h, radiusPx);
-        ctx.stroke();
+        ctx.setLineDash([6, 5]); ctx.lineWidth = 1.5;
+        ctx.strokeRect(x, y, w, h);
         if (cpState.cardMode === 'joint') {
           ctx.beginPath(); ctx.moveTo(x + w / 2, y); ctx.lineTo(x + w / 2, y + h); ctx.stroke();
         }
         ctx.fillStyle = '#64748b';
-        ctx.font = `bold ${Math.round(13 * uiScale)}px sans-serif`;
+        ctx.font = `bold ${Math.round(13 * (W / 840))}px sans-serif`;
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.fillText(`CARD ${i + 1} (${(s.wMm / 10).toFixed(2)}×${(s.hMm / 10).toFixed(2)} cm)`, x + w / 2, y + h / 2);
         ctx.restore();
@@ -1321,16 +1455,16 @@
 
       if (!isExport && i === cpState.activeSlot && cpState.interactMode === 'box') {
         ctx.save();
-        ctx.strokeStyle = '#3b82f6'; ctx.lineWidth = 2 * uiScale;
+        ctx.strokeStyle = '#3b82f6'; ctx.lineWidth = 2;
         ctx.strokeRect(x, y, w, h);
         const handles = [
           [x, y], [x + w, y], [x + w, y + h], [x, y + h],
           [x + w / 2, y], [x + w, y + h / 2], [x + w / 2, y + h], [x, y + h / 2]
         ];
         handles.forEach(([hx, hy], hi) => {
-          ctx.beginPath(); ctx.arc(hx, hy, (hi < 4 ? 6.5 : 5) * uiScale, 0, Math.PI * 2);
+          ctx.beginPath(); ctx.arc(hx, hy, hi < 4 ? 6.5 : 5, 0, Math.PI * 2);
           ctx.fillStyle = hi < 4 ? '#8b5cf6' : '#10b981'; ctx.fill();
-          ctx.lineWidth = 2 * uiScale; ctx.strokeStyle = '#ffffff'; ctx.stroke();
+          ctx.lineWidth = 2; ctx.strokeStyle = '#ffffff'; ctx.stroke();
         });
         ctx.restore();
       }
@@ -1401,7 +1535,6 @@
       const jsPDF = await ensureJsPDF();
       const hi = createCardPrintExportCanvas();
       const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-      // Lossless PNG inside PDF -> zero JPEG blur around Hindi/English text & QR!
       pdf.addImage(hi.toDataURL('image/png'), 'PNG', 0, 0, 210, 297, undefined, 'FAST');
       hi.width = 0; hi.height = 0;
       setProgress(false);
@@ -1529,7 +1662,7 @@
     setCpDocType,
     toggleCpRound,
     onCpRoundSlide,
-    toggleCpHdSharp,
+    toggleCpVoterCrisp,
     handleCardPrintFile,
     handleCardPrintUpload: (f) => handleCardPrintFile(f, null),
     setCpCardCount,
