@@ -16,7 +16,8 @@
       pageNum: 1,
       numPages: 1,
       pageCanvas: null,
-      cardCanvas: null,
+      rawCardCanvas: null, // Unsharpened full-res source (lets HD Sharp toggle cleanly!)
+      cardCanvas: null,    // Final crisp display/export card
       thumbDataUrl: '',
       corners: null,
       xMm: 10,
@@ -37,6 +38,7 @@
     borderColor: '#000000',
     roundEnabled: true,
     roundRadiusMm: 2.0,
+    hdSharpen: true,
     interactMode: 'box',
     slots: [createSlot(0), createSlot(1), createSlot(2)],
     pwdResolver: null,
@@ -58,6 +60,64 @@
       _cpRaf = false;
       renderCardPrintA4();
     });
+  }
+
+  // ---------------- PRINT-CALIBRATED CRISP SHARPEN (RAZOR-SHARP TEXT & QR, CLEAN WHITE PAPER) ----------------
+  function applyPrintSharpen(srcCanvas, amount = 0.58, threshold = 6) {
+    if (!srcCanvas) return srcCanvas;
+    const w = srcCanvas.width, h = srcCanvas.height;
+    const out = document.createElement('canvas');
+    out.width = w; out.height = h;
+    const ctx = out.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(srcCanvas, 0, 0);
+
+    if (amount <= 0 || w < 40 || h < 40) return out;
+
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const d = imgData.data;
+    const s = new Uint8ClampedArray(d);
+    const stride = w * 4;
+
+    for (let y = 1; y < h - 1; y++) {
+      let rowOff = y * stride;
+      for (let x = 1; x < w - 1; x++) {
+        const i = rowOff + x * 4;
+        // Fast luminance check: skip flat pure white areas to keep paper spotless & boost speed
+        const cL = 0.299 * s[i] + 0.587 * s[i + 1] + 0.114 * s[i + 2];
+        const bL = (
+          (0.299 * s[i - 4] + 0.587 * s[i - 3] + 0.114 * s[i - 2]) +
+          (0.299 * s[i + 4] + 0.587 * s[i + 5] + 0.114 * s[i + 6]) +
+          (0.299 * s[i - stride] + 0.587 * s[i - stride + 1] + 0.114 * s[i - stride + 2]) +
+          (0.299 * s[i + stride] + 0.587 * s[i + stride + 1] + 0.114 * s[i + stride + 2])
+        ) * 0.25;
+
+        const diffL = cL - bL;
+        if (Math.abs(diffL) < threshold) continue;
+
+        const boost = diffL * amount;
+        let r = s[i] + boost;
+        let g = s[i + 1] + boost;
+        let b = s[i + 2] + boost;
+
+        // Crisp slight snap on near-white paper edges
+        if (cL > 236 && diffL > 0) { r += 4; g += 4; b += 4; }
+
+        d[i]     = r < 0 ? 0 : (r > 255 ? 255 : r);
+        d[i + 1] = g < 0 ? 0 : (g > 255 ? 255 : g);
+        d[i + 2] = b < 0 ? 0 : (b > 255 ? 255 : b);
+      }
+    }
+
+    ctx.putImageData(imgData, 0, 0);
+    return out;
+  }
+
+  function rebuildSlotFinalCard(slot) {
+    if (!slot?.rawCardCanvas) return;
+    slot.cardCanvas = cpState.hdSharpen
+      ? applyPrintSharpen(slot.rawCardCanvas, 0.58, 6)
+      : slot.rawCardCanvas;
+    refreshSlotThumb(slot);
   }
 
   function silentPreloadPdfJs() {
@@ -92,13 +152,13 @@
       if (slot) slot.thumbDataUrl = '';
       return;
     }
-    const maxW = 420;
+    const maxW = 460;
     const sc = Math.min(1, maxW / slot.cardCanvas.width);
     const tc = document.createElement('canvas');
     tc.width = Math.max(40, Math.round(slot.cardCanvas.width * sc));
     tc.height = Math.max(20, Math.round(slot.cardCanvas.height * sc));
     tc.getContext('2d').drawImage(slot.cardCanvas, 0, 0, tc.width, tc.height);
-    slot.thumbDataUrl = tc.toDataURL('image/jpeg', 0.85);
+    slot.thumbDataUrl = tc.toDataURL('image/jpeg', 0.88);
     tc.width = 0; tc.height = 0;
   }
 
@@ -155,8 +215,19 @@
           <input type="range" id="cpRoundSlider" min="0" max="4" step="0.2" value="2.0" oninput="onCpRoundSlide()" />
           <span id="cpRoundVal" class="val-tag">2.0mm</span>
         </div>
+        <label class="checkbox-row" style="margin-top:8px;">
+          <input type="checkbox" id="cpHdSharpCheck" checked onchange="toggleCpHdSharp(this.checked)" />
+          ✨ HD Crisp Text &amp; QR Sharpen (Print Ready)
+        </label>
       `;
       borderSliderRow.insertAdjacentElement('afterend', roundWrap);
+    }
+
+    // Upgrade live preview backing canvas resolution for razor-sharp mobile/PC viewing
+    const prevCanvas = document.getElementById('cpA4PreviewCanvas');
+    if (prevCanvas && prevCanvas.width < 1260) {
+      prevCanvas.width = 1260;
+      prevCanvas.height = 1782;
     }
   }
 
@@ -191,6 +262,15 @@
     const valEl = document.getElementById('cpRoundVal');
     cpState.roundRadiusMm = parseFloat(sl?.value || '2') || 0;
     if (valEl) valEl.textContent = cpState.roundRadiusMm.toFixed(1) + 'mm';
+    scheduleCardPrintRender();
+  }
+
+  function toggleCpHdSharp(checked) {
+    cpState.hdSharpen = Boolean(checked);
+    for (let i = 0; i < 3; i++) {
+      if (cpState.slots[i].rawCardCanvas) rebuildSlotFinalCard(cpState.slots[i]);
+    }
+    syncCardPrintSlotUI();
     scheduleCardPrintRender();
   }
 
@@ -428,10 +508,11 @@
   }
 
   function stitchVoterJoint300Dpi(frontCanvas, backCanvas) {
-    const outW = 2022;
-    const outH = 638;
-    const foldGapPx = 28; // 2.4mm white center fold strip
-    const cardW = (outW - foldGapPx) / 2; // 997px each
+    // Oversampled crisp 315 DPI for 17.12 x 5.40 cm (2120 x 668 px)
+    const outW = 2120;
+    const outH = 668;
+    const foldGapPx = 30; // 2.4mm white center fold strip
+    const cardW = (outW - foldGapPx) / 2;
     const rightStart = cardW + foldGapPx;
 
     const out = document.createElement('canvas');
@@ -629,7 +710,7 @@
     return null;
   }
 
-  // ---------------- BULLETPROOF 2-STAGE: INSTANT PREVIEW + SAFE FULL-PAGE 300 DPI CROP (ZERO offsetX BUG!) ----------------
+  // ---------------- BULLETPROOF 2-STAGE: INSTANT PREVIEW + TRUE 300 DPI PRINT RENDER + SHARPEN ----------------
   async function renderPdfPageFastThenHd(slot, pageNum, checkDocType = false) {
     const gen = ++slot._loadGen;
     slot._hdPromise = null;
@@ -644,7 +725,7 @@
     }
     slot.docType = cpState.docType;
 
-    // Stage 1: Fast Instant Preview (~1150px tall -> shows in ~150ms!)
+    // Stage 1: Instant preview (~1150px)
     const fastScale = Math.min(1.6, 1150 / Math.max(vp1.width, vp1.height));
     const vpFast = page.getViewport({ scale: Math.max(1.1, fastScale) });
     const pcFast = document.createElement('canvas');
@@ -654,23 +735,22 @@
     fctx.fillStyle = '#ffffff';
     fctx.fillRect(0, 0, pcFast.width, pcFast.height);
 
-    await page.render({ canvasContext: fctx, viewport: vpFast }).promise;
+    await page.render({ canvasContext: fctx, viewport: vpFast, intent: 'print' }).promise;
     if (slot._loadGen !== gen) return;
 
     slot.pageCanvas = pcFast;
     slot.pageNum = pageNum;
     const fastRes = extractCardForSlot(pcFast, slot.docType);
     slot.corners = fastRes.corners;
-    slot.cardCanvas = fastRes.cardCanvas;
-    refreshSlotThumb(slot);
+    slot.rawCardCanvas = fastRes.cardCanvas;
+    rebuildSlotFinalCard(slot);
 
     syncCardPrintSlotUI();
     renderCardPrintA4();
     setProgress(false);
 
-    // Stage 2: Plain full-page HD render (~3250px tall ≈ 280-300 DPI, NO offsetX/offsetY bug!)
-    // Exact proportional drawImage crop guarantees pixel-for-pixel identical framing to Stage 1!
-    const hdScale = Math.min(4.1, 3250 / Math.max(vp1.width, vp1.height));
+    // Stage 2: Plain full-page TRUE 300 DPI render (3508px tall, exact proportional crop, ZERO shift!)
+    const hdScale = Math.min(4.2, 3508 / Math.max(vp1.width, vp1.height));
     if (hdScale <= fastScale * 1.15) return;
 
     slot._hdPromise = (async () => {
@@ -686,7 +766,7 @@
         hctx.fillStyle = '#ffffff';
         hctx.fillRect(0, 0, pcHd.width, pcHd.height);
 
-        await page.render({ canvasContext: hctx, viewport: vpHd }).promise;
+        await page.render({ canvasContext: hctx, viewport: vpHd, intent: 'print' }).promise;
         if (slot._loadGen !== gen) return;
 
         const rx = pcHd.width / pcFast.width;
@@ -714,12 +794,12 @@
           return;
         }
 
-        slot.cardCanvas = hdCard;
-        refreshSlotThumb(slot);
+        slot.rawCardCanvas = hdCard;
+        rebuildSlotFinalCard(slot);
         syncCardPrintSlotUI();
         scheduleCardPrintRender();
       } catch (e) {
-        console.warn('HD upgrade skipped:', e);
+        console.warn('300 DPI upgrade skipped:', e);
       } finally {
         pcHd.width = 0; pcHd.height = 0;
       }
@@ -783,7 +863,7 @@
 
         setProgress(true, 'Generating 300 DPI preview...', 70);
         await renderPdfPageFastThenHd(slot, 1, true);
-        showToast(slot.docType === 'voter' ? '🗳️ Voter ID (300 DPI) ready!' : '🪪 Aadhaar Card (300 DPI) ready!');
+        showToast(slot.docType === 'voter' ? '🗳️ Voter ID (300 DPI Crisp) ready!' : '🪪 Aadhaar Card (300 DPI Crisp) ready!');
       } else {
         setProgress(true, 'Loading image...', 40);
         const dataUrl = await new Promise((resolve, reject) => {
@@ -795,7 +875,7 @@
         if (inputEl) inputEl.value = '';
 
         const img = await loadImageFromSrc(dataUrl);
-        const maxSide = 2600;
+        const maxSide = 2800;
         const sc = Math.min(1, maxSide / Math.max(img.width, img.height));
         const pc = document.createElement('canvas');
         pc.width = Math.max(1, Math.round(img.width * sc));
@@ -817,12 +897,12 @@
         await waitTick();
         const res = extractCardForSlot(pc, slot.docType);
         slot.corners = res.corners;
-        slot.cardCanvas = res.cardCanvas;
-        refreshSlotThumb(slot);
+        slot.rawCardCanvas = res.cardCanvas;
+        rebuildSlotFinalCard(slot);
 
         syncCardPrintSlotUI();
         renderCardPrintA4();
-        showToast(slot.docType === 'voter' ? '🗳️ Voter ID ready!' : '🪪 Aadhaar Card ready!');
+        showToast(slot.docType === 'voter' ? '🗳️ Voter ID Crisp ready!' : '🪪 Aadhaar Card Crisp ready!');
       }
     } catch (err) {
       console.error('CardPrint error:', err);
@@ -865,11 +945,11 @@
       await waitTick();
       const res = extractCardForSlot(slot.pageCanvas, slot.docType);
       slot.corners = res.corners;
-      slot.cardCanvas = res.cardCanvas;
+      slot.rawCardCanvas = res.cardCanvas;
       slot.insideZoom = 1;
       slot.insidePanX = 0;
       slot.insidePanY = 0;
-      refreshSlotThumb(slot);
+      rebuildSlotFinalCard(slot);
       syncCardPrintSlotUI();
       renderCardPrintA4();
       showToast(slot.docType === 'voter' ? '🗳️ Voter ID stitched!' : '🎯 Auto Scissor crop applied!');
@@ -880,10 +960,10 @@
 
   function rotateCardPrint() {
     const slot = curSlot();
-    if (!slot.cardCanvas) return;
+    if (!slot.rawCardCanvas) return;
     slot._loadGen++;
     slot._hdPromise = null;
-    const src = slot.cardCanvas;
+    const src = slot.rawCardCanvas;
     const out = document.createElement('canvas');
     out.width = src.height;
     out.height = src.width;
@@ -891,8 +971,8 @@
     ctx.translate(out.width / 2, out.height / 2);
     ctx.rotate(Math.PI / 2);
     ctx.drawImage(src, -src.width / 2, -src.height / 2);
-    slot.cardCanvas = out;
-    refreshSlotThumb(slot);
+    slot.rawCardCanvas = out;
+    rebuildSlotFinalCard(slot);
     syncCardPrintSlotUI();
     renderCardPrintA4();
   }
@@ -901,12 +981,12 @@
     const slot = curSlot();
     slot._loadGen++;
     slot._hdPromise = null;
-    slot.cardCanvas = warpedCanvas;
+    slot.rawCardCanvas = warpedCanvas;
     slot.corners = savedCorners;
     slot.insideZoom = 1;
     slot.insidePanX = 0;
     slot.insidePanY = 0;
-    refreshSlotThumb(slot);
+    rebuildSlotFinalCard(slot);
     syncCardPrintSlotUI();
     renderCardPrintA4();
     showToast('Crop updated!');
@@ -965,6 +1045,7 @@
         docType: src.docType,
         fileName: src.fileName, fileType: src.fileType, pdfDoc: src.pdfDoc,
         pageNum: src.pageNum, numPages: src.numPages, pageCanvas: src.pageCanvas,
+        rawCardCanvas: src.rawCardCanvas,
         cardCanvas: src.cardCanvas, thumbDataUrl: src.thumbDataUrl,
         corners: src.corners ? src.corners.map((p) => ({ ...p })) : null,
         wMm: src.wMm, hMm: src.hMm, insideZoom: src.insideZoom,
@@ -1148,7 +1229,7 @@
       if (clearBtn) clearBtn.style.display = 'inline-block';
       if (metaCard) metaCard.classList.add('show');
       if (fName) fName.innerText = s.fileName || 'card.pdf';
-      if (fSub) fSub.innerText = `${typeTag} • ${(s.fileType || 'img').toUpperCase()} • 300 DPI`;
+      if (fSub) fSub.innerText = `${typeTag} • ${(s.fileType || 'img').toUpperCase()} • 300 DPI${cpState.hdSharpen ? ' HD' : ''}`;
       if (statusEl) { statusEl.innerText = 'Ready'; statusEl.style.color = '#10b981'; }
       if (prevEl) {
         if (!s.thumbDataUrl) refreshSlotThumb(s);
@@ -1184,13 +1265,14 @@
     const ctx = canvas.getContext('2d');
     const W = canvas.width, H = canvas.height;
     const pxPerMm = W / A4_W_MM;
+    const uiScale = W / 840;
 
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, W, H);
 
     const borderOn = document.getElementById('cpBorderCheck')?.checked !== false;
     const borderPxBase = Number(document.getElementById('cpBorderWidthSlider')?.value) || 3;
-    const borderStrokeW = borderPxBase * (W / 840);
+    const borderStrokeW = borderPxBase * uiScale;
     const radiusPx = cpState.roundEnabled ? (cpState.roundRadiusMm * pxPerMm) : 0;
 
     for (let i = 0; i < cpState.cardCount; i++) {
@@ -1209,7 +1291,7 @@
         const dx = x + (w - dw) / 2 + s.insidePanX * pxPerMm;
         const dy = y + (h - dh) / 2 + s.insidePanY * pxPerMm;
         ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = isExport ? 'high' : 'medium';
+        ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(s.cardCanvas, dx, dy, dw, dh);
         ctx.restore();
 
@@ -1224,14 +1306,14 @@
       } else if (!isExport) {
         ctx.save();
         ctx.strokeStyle = i === cpState.activeSlot ? '#6366f1' : '#94a3b8';
-        ctx.setLineDash([6, 5]); ctx.lineWidth = 1.5;
+        ctx.setLineDash([6 * uiScale, 5 * uiScale]); ctx.lineWidth = 1.5 * uiScale;
         roundRectPath(ctx, x, y, w, h, radiusPx);
         ctx.stroke();
         if (cpState.cardMode === 'joint') {
           ctx.beginPath(); ctx.moveTo(x + w / 2, y); ctx.lineTo(x + w / 2, y + h); ctx.stroke();
         }
         ctx.fillStyle = '#64748b';
-        ctx.font = `bold ${Math.round(13 * (W / 840))}px sans-serif`;
+        ctx.font = `bold ${Math.round(13 * uiScale)}px sans-serif`;
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.fillText(`CARD ${i + 1} (${(s.wMm / 10).toFixed(2)}×${(s.hMm / 10).toFixed(2)} cm)`, x + w / 2, y + h / 2);
         ctx.restore();
@@ -1239,16 +1321,16 @@
 
       if (!isExport && i === cpState.activeSlot && cpState.interactMode === 'box') {
         ctx.save();
-        ctx.strokeStyle = '#3b82f6'; ctx.lineWidth = 2;
+        ctx.strokeStyle = '#3b82f6'; ctx.lineWidth = 2 * uiScale;
         ctx.strokeRect(x, y, w, h);
         const handles = [
           [x, y], [x + w, y], [x + w, y + h], [x, y + h],
           [x + w / 2, y], [x + w, y + h / 2], [x + w / 2, y + h], [x, y + h / 2]
         ];
         handles.forEach(([hx, hy], hi) => {
-          ctx.beginPath(); ctx.arc(hx, hy, hi < 4 ? 6.5 : 5, 0, Math.PI * 2);
+          ctx.beginPath(); ctx.arc(hx, hy, (hi < 4 ? 6.5 : 5) * uiScale, 0, Math.PI * 2);
           ctx.fillStyle = hi < 4 ? '#8b5cf6' : '#10b981'; ctx.fill();
-          ctx.lineWidth = 2; ctx.strokeStyle = '#ffffff'; ctx.stroke();
+          ctx.lineWidth = 2 * uiScale; ctx.strokeStyle = '#ffffff'; ctx.stroke();
         });
         ctx.restore();
       }
@@ -1280,7 +1362,7 @@
   async function printCardPrintA4() {
     const cnt = countLoadedCards();
     if (!cnt) return alert('Please upload an e-Aadhaar / Voter ID PDF or Image first.');
-    setProgress(true, 'Preparing 300 DPI Print...', 75);
+    setProgress(true, 'Preparing 300 DPI Lossless Print...', 75);
     await ensureAllSlotsHdReady();
     const hi = createCardPrintExportCanvas();
     const data = hi.toDataURL('image/png');
@@ -1314,17 +1396,18 @@
     const cnt = countLoadedCards();
     if (!cnt) return alert('Please upload an e-Aadhaar / Voter ID PDF or Image first.');
     try {
-      setProgress(true, 'Building 300 DPI PDF...', 75);
+      setProgress(true, 'Building Lossless 300 DPI PDF...', 75);
       await ensureAllSlotsHdReady();
       const jsPDF = await ensureJsPDF();
       const hi = createCardPrintExportCanvas();
       const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-      pdf.addImage(hi.toDataURL('image/jpeg', 0.98), 'JPEG', 0, 0, 210, 297);
+      // Lossless PNG inside PDF -> zero JPEG blur around Hindi/English text & QR!
+      pdf.addImage(hi.toDataURL('image/png'), 'PNG', 0, 0, 210, 297, undefined, 'FAST');
       hi.width = 0; hi.height = 0;
       setProgress(false);
       pdf.save(`Card-Print-A4-300DPI-${Date.now()}.pdf`);
       window.trackFeatureUsage?.('cardprint', 'downloadCardPrintPDF', 0, `${cpState.docType} (${cnt})`);
-      showToast('300 DPI PDF saved!');
+      showToast('Lossless 300 DPI PDF saved!');
     } catch {
       setProgress(false);
       alert('PDF library failed to load. Use Print -> Save as PDF.');
@@ -1446,6 +1529,7 @@
     setCpDocType,
     toggleCpRound,
     onCpRoundSlide,
+    toggleCpHdSharp,
     handleCardPrintFile,
     handleCardPrintUpload: (f) => handleCardPrintFile(f, null),
     setCpCardCount,
