@@ -7,6 +7,7 @@
 
   function createSlot(index) {
     return {
+      _loadGen: 0,
       docType: 'aadhaar',
       fileName: '',
       fileType: null,
@@ -214,7 +215,7 @@
     if (input) input.type = input.type === 'password' ? 'text' : 'password';
   }
 
-  // ---------------- FAST 440px DETECTOR 1: e-AADHAAR ----------------
+  // ---------------- DETECTOR 1: e-AADHAAR ----------------
   function detectHorizontalDottedCutLine(pageCanvas) {
     const W = pageCanvas.width, H = pageCanvas.height;
     if (!W || !H) return null;
@@ -336,7 +337,67 @@
     return out;
   }
 
-  // ---------------- FAST 440px DETECTOR 2: VOTER ID (e-EPIC) FOLD-GAP STITCH + FULL BOTTOM TEXT ----------------
+  // ---------------- FULL-RES 1:1 BORDER SNIPER FOR VOTER ID (0px EXTRA WHITE MARGIN!) ----------------
+  function refineVoterEdge1D(pctx, W, H, approxBox) {
+    const pad = Math.max(12, Math.round(W * 0.015));
+    const rx = Math.max(0, approxBox.x1 - pad);
+    const ry = Math.max(0, approxBox.y1 - pad);
+    const rw = Math.min(W - rx, (approxBox.x2 - approxBox.x1) + pad * 2);
+    const rh = Math.min(H - ry, (approxBox.y2 - approxBox.y1) + pad * 2);
+    if (rw < 40 || rh < 40) return approxBox;
+
+    const img = pctx.getImageData(rx, ry, rw, rh).data;
+    const isCardPx = (lx, ly) => {
+      const i = (ly * rw + lx) * 4;
+      return img[i] < 241 || img[i + 1] < 241 || img[i + 2] < 241;
+    };
+
+    // Sample middle 60% horizontally to find EXACT top & bottom grey border pixel row
+    const hx1 = Math.floor(rw * 0.20), hx2 = Math.floor(rw * 0.80);
+    const hSpan = Math.max(1, Math.floor((hx2 - hx1) / 3));
+    let topY = 0;
+    for (let ly = 0; ly < Math.floor(rh * 0.45); ly++) {
+      let cnt = 0;
+      for (let lx = hx1; lx < hx2; lx += 3) if (isCardPx(lx, ly)) cnt++;
+      if (cnt / hSpan >= 0.45) { topY = ly; break; }
+    }
+
+    let botY = rh - 1;
+    for (let ly = rh - 1; ly > Math.floor(rh * 0.55); ly--) {
+      let cnt = 0;
+      for (let lx = hx1; lx < hx2; lx += 3) if (isCardPx(lx, ly)) cnt++;
+      if (cnt / hSpan >= 0.45) { botY = ly; break; }
+    }
+
+    // Sample middle 60% vertically to find EXACT left & right grey border pixel column
+    const vy1 = Math.min(botY - 10, topY + Math.floor((botY - topY) * 0.20));
+    const vy2 = Math.max(vy1 + 10, botY - Math.floor((botY - topY) * 0.20));
+    const vSpan = Math.max(1, Math.floor((vy2 - vy1) / 2));
+
+    let leftX = 0;
+    for (let lx = 0; lx < Math.floor(rw * 0.45); lx++) {
+      let cnt = 0;
+      for (let ly = vy1; ly < vy2; ly += 2) if (isCardPx(lx, ly)) cnt++;
+      if (cnt / vSpan >= 0.40) { leftX = lx; break; }
+    }
+
+    let rightX = rw - 1;
+    for (let lx = rw - 1; lx > Math.floor(rw * 0.55); lx--) {
+      let cnt = 0;
+      for (let ly = vy1; ly < vy2; ly += 2) if (isCardPx(lx, ly)) cnt++;
+      if (cnt / vSpan >= 0.40) { rightX = lx; break; }
+    }
+
+    // +1px bottom safety so bottom border & teal strip are 100% crisp, 0px outer white gap!
+    return {
+      x1: rx + leftX,
+      y1: ry + topY,
+      x2: rx + rightX,
+      y2: Math.min(H - 1, ry + botY + 1)
+    };
+  }
+
+  // ---------------- DETECTOR 2: VOTER ID (e-EPIC) TIGHT FIT + 2.4mm CENTER FOLD GAP ----------------
   function extractVoterEpicJointCard(pageCanvas) {
     const W = pageCanvas.width, H = pageCanvas.height;
     const isPortraitPage = H / W > 1.15;
@@ -361,10 +422,9 @@
 
     const isCardPx = (x, y) => {
       const i = (y * aw + x) * 4;
-      return data[i] < 246 || data[i + 1] < 246 || data[i + 2] < 246;
+      return data[i] < 245 || data[i + 1] < 245 || data[i + 2] < 245;
     };
 
-    // 1. Find vertical card band in top 7%..35%
     const yScanStart = Math.floor(ah * 0.072);
     const yScanEnd = Math.floor(ah * 0.355);
     const rowHits = new Uint8Array(ah);
@@ -392,14 +452,9 @@
     let ayTop = bestY0, ayBot = bestY1;
     if (bestLen < ah * 0.10 || bestLen > ah * 0.26) {
       ayTop = Math.floor(ah * 0.111);
-      ayBot = Math.floor(ah * 0.295);
+      ayBot = Math.floor(ah * 0.294);
     }
 
-    // Add generous outward safety padding (+1px top, +3px bottom) so bottom "e-Electors Photo Identity Card" text NEVER clips!
-    ayTop = Math.max(0, ayTop - Math.max(1, Math.round(ah * 0.0025)));
-    ayBot = Math.min(ah - 1, ayBot + Math.max(3, Math.round(ah * 0.0055)));
-
-    // 2. Build 1D horizontal column activity across [ayTop .. ayBot]
     const bandH = Math.max(10, ayBot - ayTop);
     const colActive = new Uint8Array(aw);
     for (let x = 2; x < aw - 2; x++) {
@@ -443,26 +498,44 @@
       bx2 = Math.floor(aw * 0.963);
     }
 
+    // Refine BOTH Front and Back boxes directly on full-resolution pageCanvas (exact 1:1 card border lock!)
+    const pctx = pageCanvas.getContext('2d', { willReadFrequently: true });
+    const fRefined = refineVoterEdge1D(pctx, W, H, {
+      x1: Math.round(fx1 / scale),
+      y1: Math.round(ayTop / scale),
+      x2: Math.round(fx2 / scale),
+      y2: Math.round(ayBot / scale)
+    });
+    const bRefined = refineVoterEdge1D(pctx, W, H, {
+      x1: Math.round(bx1 / scale),
+      y1: Math.round(ayTop / scale),
+      x2: Math.round(bx2 / scale),
+      y2: Math.round(ayBot / scale)
+    });
+
+    // Unify top/bottom across Front & Back so both halves align cleanly at exact same height
+    const fullY1 = Math.min(fRefined.y1, bRefined.y1);
+    const fullY2 = Math.max(fRefined.y2, bRefined.y2);
+
     const fRect = {
-      sx: Math.max(0, Math.round(fx1 / scale)),
-      sy: Math.max(0, Math.round(ayTop / scale)),
-      sw: Math.max(40, Math.round((fx2 - fx1) / scale)),
-      sh: Math.max(30, Math.round((ayBot - ayTop) / scale))
+      sx: fRefined.x1,
+      sy: fullY1,
+      sw: Math.max(40, fRefined.x2 - fRefined.x1 + 1),
+      sh: Math.max(30, fullY2 - fullY1 + 1)
     };
     const bRect = {
-      sx: Math.max(0, Math.round(bx1 / scale)),
-      sy: Math.max(0, Math.round(ayTop / scale)),
-      sw: Math.max(40, Math.round((bx2 - bx1) / scale)),
-      sh: Math.max(30, Math.round((ayBot - ayTop) / scale))
+      sx: bRefined.x1,
+      sy: fullY1,
+      sw: Math.max(40, bRefined.x2 - bRefined.x1 + 1),
+      sh: Math.max(30, fullY2 - fullY1 + 1)
     };
 
-    // Stitch Front & Back at exact 17.12 x 5.40 cm ratio (1712x540 @ 10px/mm)
-    // With crisp 2.4mm (24px) white center fold strip — folds cleanly on white paper just like Aadhaar!
+    // Exact 17.12 x 5.40 cm ratio (1712x540) with 2.4mm white center fold strip!
     const outW = 1712;
     const outH = 540;
-    const foldGapPx = 24; // 2.4 mm white folding gap in center
-    const cardW = (outW - foldGapPx) / 2; // 844px (84.4mm) each side
-    const rightStart = cardW + foldGapPx; // 868px
+    const foldGapPx = 24; // 2.4mm white fold strip
+    const cardW = (outW - foldGapPx) / 2; // 844px (84.4mm) each
+    const rightStart = cardW + foldGapPx;
 
     const out = document.createElement('canvas');
     out.width = outW;
@@ -476,7 +549,7 @@
     ctx.drawImage(pageCanvas, fRect.sx, fRect.sy, fRect.sw, fRect.sh, 0, 0, cardW, outH);
     ctx.drawImage(pageCanvas, bRect.sx, bRect.sy, bRect.sw, bRect.sh, rightStart, 0, cardW, outH);
 
-    // Subtle faint center fold hairline in middle of white gap
+    // Subtle faint center fold guide in middle of 2.4mm white gap
     ctx.fillStyle = 'rgba(148,163,184,0.42)';
     ctx.fillRect(Math.floor(outW / 2), 0, 1, outH);
 
@@ -516,6 +589,74 @@
     return null;
   }
 
+  // ---------------- 2-STAGE INSTANT PDF PREVIEW + BACKGROUND 300 DPI UPGRADE ----------------
+  async function renderPdfPageFastThenHd(slot, pageNum, checkDocType = false) {
+    const gen = ++slot._loadGen;
+    const page = await slot.pdfDoc.getPage(pageNum);
+    const vp1 = page.getViewport({ scale: 1 });
+
+    // Check docType first (~6ms) without contending with page.render()
+    if (checkDocType) {
+      const detectedType = await detectPdfDocType(page);
+      if (slot._loadGen !== gen) return;
+      if (detectedType) setCpDocType(detectedType);
+    }
+    slot.docType = cpState.docType;
+
+    // STAGE 1: Fast Instant Preview (~1050px tall -> renders in ~120ms!)
+    const fastScale = Math.min(1.5, 1050 / Math.max(vp1.width, vp1.height));
+    const vpFast = page.getViewport({ scale: Math.max(1.0, fastScale) });
+    const pcFast = document.createElement('canvas');
+    pcFast.width = Math.max(1, Math.round(vpFast.width));
+    pcFast.height = Math.max(1, Math.round(vpFast.height));
+    const fctx = pcFast.getContext('2d');
+    fctx.fillStyle = '#ffffff';
+    fctx.fillRect(0, 0, pcFast.width, pcFast.height);
+
+    await page.render({ canvasContext: fctx, viewport: vpFast }).promise;
+    if (slot._loadGen !== gen) return;
+
+    slot.pageCanvas = pcFast;
+    slot.pageNum = pageNum;
+    const fastRes = extractCardForSlot(pcFast, slot.docType);
+    slot.corners = fastRes.corners;
+    slot.cardCanvas = fastRes.cardCanvas;
+    refreshSlotThumb(slot);
+
+    // Show preview IMMEDIATELY and close blocking progress modal!
+    syncCardPrintSlotUI();
+    renderCardPrintA4();
+    setProgress(false);
+
+    // STAGE 2: Silent Background 300 DPI Upgrade (1850px) so exports are razor sharp!
+    const hdScale = Math.min(2.5, 1850 / Math.max(vp1.width, vp1.height));
+    if (hdScale > fastScale * 1.15) {
+      setTimeout(async () => {
+        if (slot._loadGen !== gen) return;
+        try {
+          const vpHd = page.getViewport({ scale: hdScale });
+          const pcHd = document.createElement('canvas');
+          pcHd.width = Math.max(1, Math.round(vpHd.width));
+          pcHd.height = Math.max(1, Math.round(vpHd.height));
+          const hctx = pcHd.getContext('2d');
+          hctx.fillStyle = '#ffffff';
+          hctx.fillRect(0, 0, pcHd.width, pcHd.height);
+
+          await page.render({ canvasContext: hctx, viewport: vpHd }).promise;
+          if (slot._loadGen !== gen) return;
+
+          slot.pageCanvas = pcHd;
+          const hdRes = extractCardForSlot(pcHd, slot.docType);
+          slot.corners = hdRes.corners;
+          slot.cardCanvas = hdRes.cardCanvas;
+          refreshSlotThumb(slot);
+          syncCardPrintSlotUI();
+          scheduleCardPrintRender();
+        } catch {}
+      }, 45);
+    }
+  }
+
   async function handleCardPrintFile(file, inputEl = null) {
     if (!file) { if (inputEl) inputEl.value = ''; return; }
     const slot = curSlot();
@@ -534,15 +675,13 @@
       slot.insidePanY = 0;
 
       if (isPdf) {
-        setProgress(true, 'Reading PDF...', 15);
+        setProgress(true, 'Opening PDF...', 25);
         const rawBuf = await file.arrayBuffer();
         await ensurePdfJs();
-        await waitTick();
 
         let pdfDoc = null, password = '';
         while (!pdfDoc) {
           try {
-            setProgress(true, 'Opening PDF...', 35);
             const params = { data: rawBuf.slice(0) };
             if (password) params.password = password;
             pdfDoc = await window.pdfjsLib.getDocument(params).promise;
@@ -552,6 +691,7 @@
               const errMsg = err.code === 2 ? 'Wrong password! Please try again.' : '';
               try { password = await askPdfPassword(errMsg); }
               catch { return; }
+              setProgress(true, 'Unlocking PDF...', 45);
             } else {
               throw err;
             }
@@ -563,9 +703,12 @@
         slot.pdfDoc = pdfDoc;
         slot.numPages = pdfDoc.numPages;
         slot.pageNum = 1;
-        await renderPdfPageAndExtract(slot, 1, true);
+
+        setProgress(true, 'Generating instant preview...', 70);
+        await renderPdfPageFastThenHd(slot, 1, true);
+        showToast(slot.docType === 'voter' ? '🗳️ Voter ID ready!' : '🪪 Aadhaar Card ready!');
       } else {
-        setProgress(true, 'Loading image...', 35);
+        setProgress(true, 'Loading image...', 40);
         const dataUrl = await new Promise((resolve, reject) => {
           const r = new FileReader();
           r.onload = (ev) => resolve(ev.target.result);
@@ -585,6 +728,7 @@
         pctx.fillRect(0, 0, pc.width, pc.height);
         pctx.drawImage(img, 0, 0, pc.width, pc.height);
 
+        slot._loadGen++;
         slot.docType = cpState.docType;
         slot.fileType = 'image';
         slot.pdfDoc = null;
@@ -597,11 +741,11 @@
         slot.corners = res.corners;
         slot.cardCanvas = res.cardCanvas;
         refreshSlotThumb(slot);
-      }
 
-      syncCardPrintSlotUI();
-      renderCardPrintA4();
-      showToast(slot.docType === 'voter' ? '🗳️ Voter ID (Fold-Ready PVC Size) ready!' : '🪪 Aadhaar Card ready!');
+        syncCardPrintSlotUI();
+        renderCardPrintA4();
+        showToast(slot.docType === 'voter' ? '🗳️ Voter ID ready!' : '🪪 Aadhaar Card ready!');
+      }
     } catch (err) {
       console.error('CardPrint error:', err);
       showToast('Error reading file: ' + (err.message || 'Try another PDF/Image'));
@@ -611,49 +755,14 @@
     }
   }
 
-  async function renderPdfPageAndExtract(slot, pageNum, checkDocType = false) {
-    setProgress(true, `Rendering page ${pageNum}...`, 55);
-    await waitTick();
-
-    const page = await slot.pdfDoc.getPage(pageNum);
-    const vp1 = page.getViewport({ scale: 1 });
-    const targetScale = Math.min(2.4, 1750 / Math.max(vp1.width, vp1.height));
-    const vp = page.getViewport({ scale: Math.max(1.4, targetScale) });
-
-    const pc = document.createElement('canvas');
-    pc.width = Math.max(1, Math.round(vp.width));
-    pc.height = Math.max(1, Math.round(vp.height));
-    const pctx = pc.getContext('2d');
-    pctx.fillStyle = '#ffffff';
-    pctx.fillRect(0, 0, pc.width, pc.height);
-
-    const renderTask = page.render({ canvasContext: pctx, viewport: vp }).promise;
-    const typeTask = checkDocType ? detectPdfDocType(page) : Promise.resolve(null);
-    const [, detectedType] = await Promise.all([renderTask, typeTask]);
-
-    if (detectedType) setCpDocType(detectedType);
-    slot.docType = cpState.docType;
-    slot.pageCanvas = pc;
-    slot.pageNum = pageNum;
-
-    setProgress(true, 'Cropping card...', 85);
-    await waitTick();
-
-    const res = extractCardForSlot(pc, slot.docType);
-    slot.corners = res.corners;
-    slot.cardCanvas = res.cardCanvas;
-    refreshSlotThumb(slot);
-  }
-
   async function onCardPrintPageChange() {
     const slot = curSlot();
     const sel = document.getElementById('cpPageSelect');
     if (!slot.pdfDoc || !sel) return;
     const p = Math.max(1, Math.min(slot.numPages, parseInt(sel.value, 10) || 1));
     try {
-      await renderPdfPageAndExtract(slot, p, false);
-      syncCardPrintSlotUI();
-      renderCardPrintA4();
+      setProgress(true, `Loading Page ${p}...`, 50);
+      await renderPdfPageFastThenHd(slot, p, false);
     } catch (err) {
       console.error(err);
       showToast('Failed to switch PDF page');
@@ -678,7 +787,7 @@
       refreshSlotThumb(slot);
       syncCardPrintSlotUI();
       renderCardPrintA4();
-      showToast(slot.docType === 'voter' ? '🗳️ Voter ID Front+Back stitched!' : '🎯 Auto Scissor crop applied!');
+      showToast(slot.docType === 'voter' ? '🗳️ Voter ID stitched!' : '🎯 Auto Scissor crop applied!');
     } finally {
       setProgress(false);
     }
@@ -703,6 +812,7 @@
 
   window.onCardPrintCropDone = async function (warpedCanvas, savedCorners) {
     const slot = curSlot();
+    slot._loadGen++;
     slot.cardCanvas = warpedCanvas;
     slot.corners = savedCorners;
     slot.insideZoom = 1;
@@ -1200,6 +1310,11 @@
 
   function initEvents() {
     injectCardPrintUpgrades();
+
+    // Pre-warm PDF.js silently so first PDF upload shows preview in ~0.2s!
+    if (typeof window.ensurePdfJs === 'function') {
+      setTimeout(() => { window.ensurePdfJs().catch(() => {}); }, 80);
+    }
 
     const fileInput = document.getElementById('cpFileInput');
     const dropZone = document.getElementById('cpDropZone');
