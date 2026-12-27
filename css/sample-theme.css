@@ -1,36 +1,36 @@
 :root {
-  --bg: #05070c;
-  --surface: #090d15;
-  --surface-card: #0c1220;
-  --surface-subtle: #11182a;
-  --header-bg: rgba(5, 7, 12, 0.94);
-  --primary: #ff4d00;
-  --primary-bright: #ff7a1a;
-  --purple: #00e5ff;
-  --text: #fffaf6;
-  --text-muted: #9ca9bc;
-  --border: rgba(255, 77, 0, 0.16);
-  --border-strong: rgba(255, 77, 0, 0.62);
-  --glow-blue: 0 18px 46px rgba(255, 77, 0, 0.16);
-  --glow-purple: 0 20px 52px rgba(0, 229, 255, 0.12);
+  --bg: #07050d;
+  --surface: #0d0918;
+  --surface-card: #120d20;
+  --surface-subtle: #1b122e;
+  --header-bg: rgba(7, 5, 13, 0.9);
+  --primary: #ff2d92;
+  --primary-bright: #ff72b8;
+  --purple: #8b5cf6;
+  --text: #fffaff;
+  --text-muted: #b2a8c3;
+  --border: rgba(206, 166, 255, 0.12);
+  --border-strong: rgba(255, 45, 146, 0.58);
+  --glow-blue: 0 18px 46px rgba(255, 45, 146, 0.16);
+  --glow-purple: 0 20px 52px rgba(98, 216, 255, 0.13);
   --radius: 18px;
 }
 
 body {
   background:
-    linear-gradient(135deg, rgba(255, 77, 0, 0.026) 25%, transparent 25%) 0 0 / 54px 54px,
-    linear-gradient(315deg, rgba(0, 229, 255, 0.018) 25%, transparent 25%) 0 0 / 54px 54px,
-    radial-gradient(circle at 88% 4%, rgba(255, 77, 0, 0.14), transparent 23rem),
-    radial-gradient(circle at 5% 78%, rgba(0, 229, 255, 0.09), transparent 28rem),
-    linear-gradient(180deg, #05070c 0%, #070a12 100%);
+    radial-gradient(circle at 78% 8%, rgba(255, 45, 146, 0.15), transparent 21rem),
+    radial-gradient(circle at 12% 82%, rgba(98, 216, 255, 0.09), transparent 25rem),
+    linear-gradient(135deg, rgba(139, 92, 246, 0.035) 1px, transparent 1px),
+    linear-gradient(180deg, #07050d 0%, #090611 100%);
+  background-size: auto, auto, 44px 44px, auto;
 }
 
 .app-header {
   min-height: 74px;
   padding: 12px clamp(18px, 3vw, 36px);
   background: var(--header-bg);
-  border-bottom: 1px solid rgba(255, 77, 0, 0.22);
-  box-shadow: 0 12px 35px rgba(0, 0, 0, 0.45);
+  border-bottom: 1px solid rgba(255, 45, 146, 0.22);
+  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.48), 0 1px 0 rgba(98, 216, 255, 0.05);
   backdrop-filter: blur(22px) saturate(150%);
   -webkit-backdrop-filter: blur(22px) saturate(150%);
 }
@@ -38,16 +38,16 @@ body {
 .brand-logo {
   width: 42px;
   height: 42px;
-  border-radius: 10px 10px 10px 3px;
-  background: linear-gradient(135deg, #ff4d00 0%, #ff8a18 72%);
-  color: #090b10;
-  box-shadow: 0 10px 30px rgba(255, 77, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.38);
-  transform: skewX(-5deg);
+  border-radius: 12px 12px 12px 4px;
+  background: linear-gradient(135deg, #ff2d92 0%, #8b5cf6 58%, #62d8ff 100%);
+  color: #fff;
+  box-shadow: 0 10px 32px rgba(255, 45, 146, 0.32), 0 0 18px rgba(98, 216, 255, 0.12);
+  transform: rotate(-4deg);
 }
 
 .brand-logo:hover {
-  transform: skewX(-5deg) scale(1.05);
-  box-shadow: 0 12px 34px rgba(255, 77, 0, 0.38);
+  transform: rotate(0deg) scale(1.06);
+  box-shadow: 0 12px 38px rgba(255, 45, 146, 0.42), 0 0 24px rgba(98, 216, 255, 0.16);
 }
 
 .brand-text h1 {
@@ -57,7 +57,7 @@ body {
 
 .brand-text h1::after {
   content: " / CYBER";
-  color: var(--primary-bright);
+  color: #62d8ff;
   font-size: 0.68em;
   letter-spacing: 0.12em;
   vertical-align: 0.08em;
@@ -78,8 +78,8 @@ body {
 }
 
 .ayush-sign-tag {
-  color: #ff8a18;
-  text-shadow: 0 0 10px rgba(255, 77, 0, 0.82);
+  color: #ff72b8;
+  text-shadow: 0 0 10px rgba(255, 45, 146, 0.82), 0 0 18px rgba(98, 216, 255, 0.28);
 }
 
 .top-nav {
@@ -94,9 +94,9 @@ body {
 }
 
 .nav-link.active {
-  background: rgba(255, 77, 0, 0.14);
-  color: #fff5ed;
-  box-shadow: inset 0 -2px 0 var(--primary);
+  background: linear-gradient(90deg, rgba(255, 45, 146, 0.16), rgba(98, 216, 255, 0.05));
+  color: #fff;
+  box-shadow: inset 0 -2px 0 var(--primary), 0 8px 22px rgba(255, 45, 146, 0.08);
 }
 
 .nav-ai-btn,
@@ -108,14 +108,14 @@ body {
 }
 
 .nav-ai-btn {
-  background: linear-gradient(135deg, #ff4d00, #ff6b12);
-  border: 1px solid rgba(255, 145, 69, 0.5);
+  background: linear-gradient(135deg, #ff2d92, #8b5cf6);
+  border: 1px solid rgba(255, 114, 184, 0.5);
   color: #fff;
-  box-shadow: 0 8px 24px rgba(255, 77, 0, 0.24);
+  box-shadow: 0 8px 24px rgba(255, 45, 146, 0.24);
 }
 
 .nav-ai-btn:hover {
-  background: linear-gradient(135deg, #ff6b12, #ff9a36);
+  background: linear-gradient(135deg, #ff72b8, #62d8ff);
   color: #fff;
   border: none;
   transform: translateY(-1px);
@@ -154,7 +154,7 @@ body {
   width: 26px;
   height: 2px;
   background: var(--primary);
-  box-shadow: 0 0 16px rgba(255, 77, 0, 0.82);
+  box-shadow: 0 0 16px rgba(255, 45, 146, 0.82), 0 0 22px rgba(98, 216, 255, 0.2);
 }
 
 .bento-grid {
@@ -169,8 +169,8 @@ body {
   justify-content: space-between;
   text-align: left;
   padding: 26px;
-  border-radius: 16px;
-  border-color: rgba(255, 77, 0, 0.12);
+  border-radius: 18px;
+  border-color: rgba(206, 166, 255, 0.12);
   background:
     linear-gradient(145deg, rgba(255, 255, 255, 0.018), transparent 55%),
     var(--surface-card);
@@ -184,42 +184,43 @@ body {
   height: 80px;
   right: -42px;
   bottom: -42px;
-  border: 1px solid rgba(255, 77, 0, 0.16);
+  border: 1px solid rgba(98, 216, 255, 0.12);
   border-radius: 50%;
   transition: transform 0.28s ease, border-color 0.28s ease;
 }
 
 .bento-card:hover {
-  transform: translateY(-7px) scale(1.008);
+  transform: translateY(-8px) scale(1.012);
   border-color: var(--border-strong);
   background:
-    linear-gradient(145deg, rgba(255, 77, 0, 0.075), transparent 58%),
-    #111626;
-  box-shadow: 0 26px 54px rgba(0, 0, 0, 0.42), 0 0 24px rgba(255, 77, 0, 0.08);
+    linear-gradient(145deg, rgba(255, 45, 146, 0.09), rgba(98, 216, 255, 0.018) 58%),
+    #15102a;
+  box-shadow: 0 28px 58px rgba(0, 0, 0, 0.46), 0 0 28px rgba(255, 45, 146, 0.09);
 }
 
 .bento-card:hover::after {
   transform: scale(1.7);
-  border-color: rgba(255, 77, 0, 0.38);
+  border-color: rgba(98, 216, 255, 0.36);
 }
 
 .bento-main-card {
   grid-column: span 6;
-  border-color: rgba(255, 77, 0, 0.34);
+  border-color: rgba(255, 45, 146, 0.34);
   background:
-    radial-gradient(circle at 86% 20%, rgba(255, 77, 0, 0.16), transparent 13rem),
+    radial-gradient(circle at 86% 20%, rgba(255, 45, 146, 0.16), transparent 13rem),
+    radial-gradient(circle at 52% 100%, rgba(98, 216, 255, 0.07), transparent 13rem),
     linear-gradient(145deg, rgba(255, 255, 255, 0.022), transparent),
-    #111626;
+    #161025;
 }
 
 .bento-icon {
   width: 52px;
   height: 52px;
   margin: 0 0 12px;
-  border-radius: 12px 12px 12px 4px;
-  border: 1px solid rgba(255, 77, 0, 0.24);
-  background: linear-gradient(145deg, rgba(255, 77, 0, 0.13), rgba(0, 229, 255, 0.025));
-  color: #ff6414;
+  border-radius: 14px 14px 14px 5px;
+  border: 1px solid rgba(255, 114, 184, 0.22);
+  background: linear-gradient(145deg, rgba(255, 45, 146, 0.14), rgba(98, 216, 255, 0.04));
+  color: #62d8ff;
 }
 
 .bento-card h3 {
@@ -243,10 +244,10 @@ body {
   top: 18px;
   right: 18px;
   left: auto;
-  border: 1px solid rgba(255, 77, 0, 0.38);
+  border: 1px solid rgba(255, 114, 184, 0.38);
   border-radius: 8px;
-  background: rgba(255, 77, 0, 0.14);
-  color: #ff8a18;
+  background: rgba(255, 45, 146, 0.14);
+  color: #ff72b8;
   padding: 4px 8px;
   font-size: 0.62rem;
   letter-spacing: 0.08em;
@@ -266,7 +267,7 @@ body {
 .back-home-btn:hover,
 .back-home-btn.home-pill:hover {
   border-color: var(--primary);
-  box-shadow: 0 10px 24px rgba(184, 255, 101, 0.1);
+  box-shadow: 0 10px 24px rgba(255, 45, 146, 0.12), 0 0 14px rgba(98, 216, 255, 0.06);
 }
 
 .active-tool-label {
@@ -276,35 +277,35 @@ body {
 .ai-fab,
 .nav-ai-btn,
 .alert-bubble-btn {
-  background: linear-gradient(135deg, #ff4d00, #ff7615);
-  border-color: #ff7615;
+  background: linear-gradient(135deg, #ff2d92, #8b5cf6);
+  border-color: #a978ff;
   color: #fff;
-  box-shadow: 0 12px 32px rgba(255, 77, 0, 0.22);
+  box-shadow: 0 12px 32px rgba(255, 45, 146, 0.24);
 }
 
 .ai-fab:hover {
-  box-shadow: 0 16px 38px rgba(255, 77, 0, 0.32);
+  box-shadow: 0 16px 38px rgba(255, 45, 146, 0.34), 0 0 18px rgba(98, 216, 255, 0.12);
 }
 
 .ai-drawer {
-  background: rgba(7, 10, 17, 0.96);
+  background: rgba(10, 7, 18, 0.96);
   border-color: var(--border);
   border-radius: 20px;
 }
 
 .ai-header {
-  background: #0c1220;
+  background: #120d20;
 }
 
 .ai-logo-dot,
 .ai-msg.user {
-  background: linear-gradient(135deg, #ff4d00, #ff7615);
+  background: linear-gradient(135deg, #ff2d92, #8b5cf6);
   color: #fff;
   box-shadow: none;
 }
 
 .ai-msg.bot {
-  background: #0c1220;
+  background: #120d20;
   border-color: var(--border);
 }
 
