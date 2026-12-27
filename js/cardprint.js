@@ -1404,10 +1404,12 @@
       const x = s.xMm * pxPerMm, y = s.yMm * pxPerMm;
       const w = s.wMm * pxPerMm, h = s.hMm * pxPerMm;
 
-      // Aadhaar keeps exact original SQUARE corners; Voter ID uses subtle PVC rounded corners
-      const radiusPx = (s.docType === 'voter' && cpState.voterRoundEnabled)
-        ? (cpState.voterRoundMm * pxPerMm)
-        : 0;
+      // Aadhaar gets a subtle rounded crop/border while Voter ID keeps its existing PVC rounding.
+      const radiusPx = s.docType === 'aadhaar'
+        ? (1.2 * pxPerMm)
+        : ((s.docType === 'voter' && cpState.voterRoundEnabled)
+          ? (cpState.voterRoundMm * pxPerMm)
+          : 0);
 
       if (s.cardCanvas) {
         ctx.save();
@@ -1430,8 +1432,35 @@
           ctx.save();
           ctx.strokeStyle = cpState.borderColor || '#000000';
           ctx.lineWidth = borderStrokeW;
-          if (radiusPx > 0.1) { roundRectPath(ctx, x, y, w, h, radiusPx); ctx.stroke(); }
-          else { ctx.strokeRect(x, y, w, h); }
+          if (s.docType === 'aadhaar') {
+            ctx.beginPath();
+            ctx.moveTo(x, y + h - radiusPx);
+            ctx.lineTo(x, y + radiusPx);
+            ctx.quadraticCurveTo(x, y, x + radiusPx, y);
+            ctx.lineTo(x + w - radiusPx, y);
+            ctx.quadraticCurveTo(x + w, y, x + w, y + radiusPx);
+            ctx.lineTo(x + w, y + h - radiusPx);
+            ctx.quadraticCurveTo(x + w, y + h, x + w - radiusPx, y + h);
+            ctx.moveTo(x + radiusPx, y + h);
+            ctx.quadraticCurveTo(x, y + h, x, y + h - radiusPx);
+            ctx.stroke();
+
+            // Keep the Aadhaar border soft and place a subtle bottom line slightly inside the card.
+            ctx.save();
+            ctx.globalAlpha = 0.38;
+            ctx.lineWidth = Math.max(0.45, borderStrokeW * 0.55);
+            const bottomLiftPx = 1.2 * pxPerMm;
+            ctx.beginPath();
+            ctx.moveTo(x + radiusPx, y + h - bottomLiftPx);
+            ctx.lineTo(x + w - radiusPx, y + h - bottomLiftPx);
+            ctx.stroke();
+            ctx.restore();
+          } else if (radiusPx > 0.1) {
+            roundRectPath(ctx, x, y, w, h, radiusPx);
+            ctx.stroke();
+          } else {
+            ctx.strokeRect(x, y, w, h);
+          }
           ctx.restore();
         }
       } else if (!isExport) {
