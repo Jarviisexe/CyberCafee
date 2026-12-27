@@ -1433,28 +1433,13 @@
           ctx.strokeStyle = cpState.borderColor || '#000000';
           ctx.lineWidth = borderStrokeW;
           if (s.docType === 'aadhaar') {
-            ctx.beginPath();
-            ctx.moveTo(x, y + h - radiusPx);
-            ctx.lineTo(x, y + radiusPx);
-            ctx.quadraticCurveTo(x, y, x + radiusPx, y);
-            ctx.lineTo(x + w - radiusPx, y);
-            ctx.quadraticCurveTo(x + w, y, x + w, y + radiusPx);
-            ctx.lineTo(x + w, y + h - radiusPx);
-            ctx.quadraticCurveTo(x + w, y + h, x + w - radiusPx, y + h);
-            ctx.moveTo(x + radiusPx, y + h);
-            ctx.quadraticCurveTo(x, y + h, x, y + h - radiusPx);
+            const insetPx = borderStrokeW / 2;
+            const borderX = x + insetPx;
+            const borderY = y + insetPx;
+            const borderW = w - borderStrokeW;
+            const borderH = h - borderStrokeW;
+            roundRectPath(ctx, borderX, borderY, borderW, borderH, Math.max(0, radiusPx - insetPx));
             ctx.stroke();
-
-            // Keep the Aadhaar border soft and place a subtle bottom line slightly inside the card.
-            ctx.save();
-            ctx.globalAlpha = 0.38;
-            ctx.lineWidth = Math.max(0.45, borderStrokeW * 0.55);
-            const bottomLiftPx = 1.2 * pxPerMm;
-            ctx.beginPath();
-            ctx.moveTo(x + radiusPx, y + h - bottomLiftPx);
-            ctx.lineTo(x + w - radiusPx, y + h - bottomLiftPx);
-            ctx.stroke();
-            ctx.restore();
           } else if (radiusPx > 0.1) {
             roundRectPath(ctx, x, y, w, h, radiusPx);
             ctx.stroke();
