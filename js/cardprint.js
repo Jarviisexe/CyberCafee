@@ -1437,7 +1437,7 @@
             const borderX = x + insetPx;
             const borderY = y + insetPx;
             const borderW = w - borderStrokeW;
-            const bottomLiftPx = 0.8 * pxPerMm;
+            const bottomLiftPx = 0.25 * pxPerMm;
             const borderH = h - borderStrokeW - bottomLiftPx;
             roundRectPath(ctx, borderX, borderY, borderW, borderH, Math.max(0, radiusPx - insetPx));
             ctx.stroke();
