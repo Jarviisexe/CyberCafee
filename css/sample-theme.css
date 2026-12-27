@@ -1,0 +1,340 @@
+:root {
+  --bg: #0a0d0c;
+  --surface: #121712;
+  --surface-card: #171c18;
+  --surface-subtle: #202720;
+  --header-bg: rgba(10, 13, 12, 0.92);
+  --primary: #b8ff65;
+  --primary-bright: #d4ff9f;
+  --purple: #6c8cff;
+  --text: #f4f7f2;
+  --text-muted: #aab6a8;
+  --border: rgba(220, 255, 192, 0.12);
+  --border-strong: rgba(184, 255, 101, 0.42);
+  --glow-blue: 0 16px 36px rgba(184, 255, 101, 0.12);
+  --glow-purple: 0 18px 44px rgba(184, 255, 101, 0.16);
+  --radius: 18px;
+}
+
+body {
+  background:
+    radial-gradient(circle at 82% 8%, rgba(184, 255, 101, 0.09), transparent 22rem),
+    radial-gradient(circle at 12% 82%, rgba(108, 140, 255, 0.07), transparent 24rem),
+    linear-gradient(180deg, #0a0d0c 0%, #0d110f 100%);
+}
+
+.app-header {
+  min-height: 68px;
+  padding: 12px clamp(18px, 3vw, 36px);
+  background: var(--header-bg);
+  border-bottom: 1px solid var(--border);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+}
+
+.brand-logo {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: var(--primary);
+  color: #10140f;
+  box-shadow: 0 8px 24px rgba(184, 255, 101, 0.18);
+  transform: rotate(-3deg);
+}
+
+.brand-logo:hover {
+  transform: rotate(0deg) scale(1.04);
+  box-shadow: 0 10px 30px rgba(184, 255, 101, 0.28);
+}
+
+.brand-text h1 {
+  font-size: 1.12rem;
+  letter-spacing: -0.035em;
+}
+
+.brand-text h1::after {
+  content: " / studio";
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.top-nav {
+  gap: 4px;
+}
+
+.nav-link {
+  border-radius: 999px;
+  color: #aab5aa;
+  font-size: 0.78rem;
+  padding: 8px 12px;
+}
+
+.nav-link.active {
+  background: rgba(184, 255, 101, 0.12);
+  color: var(--primary-bright);
+  box-shadow: inset 0 0 0 1px rgba(184, 255, 101, 0.16);
+}
+
+.nav-ai-btn,
+.nav-auth-btn,
+.nav-admin-btn {
+  border-radius: 10px;
+  padding: 8px 12px;
+  font-size: 0.76rem;
+}
+
+.nav-ai-btn {
+  background: var(--primary);
+  border: none;
+  color: #11150f;
+  box-shadow: 0 8px 24px rgba(184, 255, 101, 0.12);
+}
+
+.nav-ai-btn:hover {
+  background: var(--primary-bright);
+  color: #10140f;
+  border: none;
+  transform: translateY(-1px);
+}
+
+.nav-pill {
+  background: transparent;
+  border-color: var(--border);
+  border-radius: 8px;
+  color: var(--primary-bright);
+}
+
+.container {
+  max-width: 1320px;
+  margin-top: 28px;
+  padding-inline: clamp(16px, 3vw, 28px);
+}
+
+.bento-section {
+  margin-bottom: 38px;
+}
+
+.bento-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+  color: #cad4c7;
+}
+
+.bento-title::before {
+  content: "";
+  width: 26px;
+  height: 2px;
+  background: var(--primary);
+  box-shadow: 0 0 14px rgba(184, 255, 101, 0.55);
+}
+
+.bento-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.bento-card {
+  min-height: 190px;
+  align-items: flex-start;
+  justify-content: space-between;
+  text-align: left;
+  padding: 24px;
+  border-radius: 16px;
+  border-color: rgba(220, 255, 192, 0.1);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.018), transparent 55%),
+    var(--surface-card);
+  overflow: hidden;
+}
+
+.bento-card::after {
+  content: "";
+  position: absolute;
+  width: 80px;
+  height: 80px;
+  right: -42px;
+  bottom: -42px;
+  border: 1px solid rgba(184, 255, 101, 0.12);
+  border-radius: 50%;
+  transition: transform 0.28s ease, border-color 0.28s ease;
+}
+
+.bento-card:hover {
+  transform: translateY(-5px);
+  border-color: var(--border-strong);
+  background:
+    linear-gradient(145deg, rgba(184, 255, 101, 0.055), transparent 58%),
+    #191f19;
+  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.28), var(--glow-blue);
+}
+
+.bento-card:hover::after {
+  transform: scale(1.7);
+  border-color: rgba(184, 255, 101, 0.32);
+}
+
+.bento-main-card {
+  grid-column: span 2;
+  border-color: rgba(184, 255, 101, 0.24);
+  background:
+    radial-gradient(circle at 86% 20%, rgba(184, 255, 101, 0.1), transparent 12rem),
+    linear-gradient(145deg, rgba(255, 255, 255, 0.022), transparent),
+    #171d17;
+}
+
+.bento-icon {
+  width: 48px;
+  height: 48px;
+  margin: 0 0 12px;
+  border-radius: 13px;
+  border: 1px solid rgba(184, 255, 101, 0.14);
+  background: rgba(184, 255, 101, 0.06);
+  color: var(--primary);
+}
+
+.bento-card h3 {
+  width: 100%;
+  font-size: 1rem;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: #f7faf5;
+}
+
+.bento-card p {
+  width: 100%;
+  max-width: 34rem;
+  color: #9faa9d;
+  font-size: 0.78rem;
+  line-height: 1.55;
+}
+
+.bento-main-badge,
+.bento-count-badge {
+  top: 18px;
+  right: 18px;
+  left: auto;
+  border: 1px solid rgba(184, 255, 101, 0.22);
+  border-radius: 7px;
+  background: rgba(184, 255, 101, 0.1);
+  color: var(--primary-bright);
+  padding: 4px 8px;
+  font-size: 0.62rem;
+  letter-spacing: 0.08em;
+}
+
+.tool-breadcrumb {
+  border-bottom-color: var(--border);
+}
+
+.back-home-btn {
+  border-radius: 10px;
+  border-color: var(--border);
+  background: var(--surface-card);
+  color: #dfe7dc;
+}
+
+.back-home-btn:hover,
+.back-home-btn.home-pill:hover {
+  border-color: var(--primary);
+  box-shadow: 0 10px 24px rgba(184, 255, 101, 0.1);
+}
+
+.active-tool-label {
+  color: var(--primary-bright);
+}
+
+.ai-fab,
+.nav-ai-btn,
+.alert-bubble-btn {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #11150f;
+  box-shadow: 0 12px 32px rgba(184, 255, 101, 0.16);
+}
+
+.ai-fab:hover {
+  box-shadow: 0 16px 38px rgba(184, 255, 101, 0.24);
+}
+
+.ai-drawer {
+  background: rgba(13, 17, 14, 0.96);
+  border-color: var(--border);
+  border-radius: 20px;
+}
+
+.ai-header {
+  background: #121712;
+}
+
+.ai-logo-dot,
+.ai-msg.user {
+  background: var(--primary);
+  color: #11150f;
+  box-shadow: none;
+}
+
+.ai-msg.bot {
+  background: #171c18;
+  border-color: var(--border);
+}
+
+@media (max-width: 1180px) {
+  .bento-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 760px) {
+  .app-header {
+    position: relative;
+  }
+
+  .brand-text h1 {
+    font-size: 1rem;
+  }
+
+  .top-nav {
+    width: 100%;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    padding: 4px 0 2px;
+  }
+
+  .bento-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .bento-main-card {
+    grid-column: span 2;
+  }
+
+  .bento-card {
+    min-height: 176px;
+    padding: 20px;
+  }
+}
+
+@media (max-width: 480px) {
+  .container {
+    margin-top: 18px;
+  }
+
+  .bento-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .bento-main-card {
+    grid-column: span 1;
+  }
+
+  .bento-card {
+    min-height: 164px;
+  }
+
+  .ayush-sign {
+    display: none;
+  }
+}
