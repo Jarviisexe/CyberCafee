@@ -1,45 +1,48 @@
 :root {
-  --bg: #0a0d0c;
-  --surface: #121712;
-  --surface-card: #171c18;
-  --surface-subtle: #202720;
-  --header-bg: rgba(10, 13, 12, 0.92);
-  --primary: #b8ff65;
-  --primary-bright: #d4ff9f;
-  --purple: #6c8cff;
-  --text: #f4f7f2;
-  --text-muted: #aab6a8;
-  --border: rgba(220, 255, 192, 0.12);
-  --border-strong: rgba(184, 255, 101, 0.42);
-  --glow-blue: 0 16px 36px rgba(184, 255, 101, 0.12);
-  --glow-purple: 0 18px 44px rgba(184, 255, 101, 0.16);
+  --bg: #070909;
+  --surface: #0d1111;
+  --surface-card: #111616;
+  --surface-subtle: #192020;
+  --header-bg: rgba(7, 9, 9, 0.88);
+  --primary: #c7ff3d;
+  --primary-bright: #dcff8a;
+  --purple: #697cff;
+  --text: #f5f7ef;
+  --text-muted: #9daaaa;
+  --border: rgba(199, 255, 61, 0.12);
+  --border-strong: rgba(199, 255, 61, 0.48);
+  --glow-blue: 0 18px 42px rgba(199, 255, 61, 0.12);
+  --glow-purple: 0 20px 48px rgba(105, 124, 255, 0.15);
   --radius: 18px;
 }
 
 body {
   background:
-    radial-gradient(circle at 82% 8%, rgba(184, 255, 101, 0.09), transparent 22rem),
-    radial-gradient(circle at 12% 82%, rgba(108, 140, 255, 0.07), transparent 24rem),
-    linear-gradient(180deg, #0a0d0c 0%, #0d110f 100%);
+    linear-gradient(rgba(199, 255, 61, 0.022) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(199, 255, 61, 0.022) 1px, transparent 1px),
+    radial-gradient(circle at 88% 6%, rgba(199, 255, 61, 0.11), transparent 24rem),
+    radial-gradient(circle at 8% 72%, rgba(105, 124, 255, 0.08), transparent 27rem),
+    linear-gradient(180deg, #070909 0%, #090d0d 100%);
+  background-size: 56px 56px, 56px 56px, auto, auto, auto;
 }
 
 .app-header {
-  min-height: 68px;
+  min-height: 74px;
   padding: 12px clamp(18px, 3vw, 36px);
   background: var(--header-bg);
   border-bottom: 1px solid var(--border);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(22px) saturate(150%);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
 }
 
 .brand-logo {
-  width: 38px;
-  height: 38px;
-  border-radius: 11px;
+  width: 42px;
+  height: 42px;
+  border-radius: 13px 13px 13px 4px;
   background: var(--primary);
-  color: #10140f;
-  box-shadow: 0 8px 24px rgba(184, 255, 101, 0.18);
-  transform: rotate(-3deg);
+  color: #0a0d09;
+  box-shadow: 0 10px 28px rgba(199, 255, 61, 0.22);
+  transform: rotate(-4deg);
 }
 
 .brand-logo:hover {
@@ -48,14 +51,35 @@ body {
 }
 
 .brand-text h1 {
-  font-size: 1.12rem;
-  letter-spacing: -0.035em;
+  font-size: 1.18rem;
+  letter-spacing: -0.045em;
 }
 
 .brand-text h1::after {
-  content: " / studio";
+  content: " / CYBER";
   color: var(--primary);
-  font-weight: 600;
+  font-size: 0.68em;
+  letter-spacing: 0.12em;
+  vertical-align: 0.08em;
+  margin-left: 4px;
+}
+
+.ayush-sign {
+  --sig-h: 52px;
+  margin-left: 4px;
+  filter: saturate(1.15);
+}
+
+.ayush-sign-by {
+  color: #d5dfd2;
+  font-size: 8.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.ayush-sign-tag {
+  color: var(--primary-bright);
+  text-shadow: 0 0 10px rgba(199, 255, 61, 0.72);
 }
 
 .top-nav {
@@ -64,15 +88,15 @@ body {
 
 .nav-link {
   border-radius: 999px;
-  color: #aab5aa;
+  color: #aab7b1;
   font-size: 0.78rem;
   padding: 8px 12px;
 }
 
 .nav-link.active {
-  background: rgba(184, 255, 101, 0.12);
+  background: rgba(199, 255, 61, 0.13);
   color: var(--primary-bright);
-  box-shadow: inset 0 0 0 1px rgba(184, 255, 101, 0.16);
+  box-shadow: inset 0 0 0 1px rgba(199, 255, 61, 0.22);
 }
 
 .nav-ai-btn,
@@ -86,13 +110,13 @@ body {
 .nav-ai-btn {
   background: var(--primary);
   border: none;
-  color: #11150f;
-  box-shadow: 0 8px 24px rgba(184, 255, 101, 0.12);
+  color: #0a0d09;
+  box-shadow: 0 8px 24px rgba(199, 255, 61, 0.16);
 }
 
 .nav-ai-btn:hover {
   background: var(--primary-bright);
-  color: #10140f;
+  color: #0a0d09;
   border: none;
   transform: translateY(-1px);
 }
@@ -105,8 +129,8 @@ body {
 }
 
 .container {
-  max-width: 1320px;
-  margin-top: 28px;
+  max-width: 1380px;
+  margin-top: 30px;
   padding-inline: clamp(16px, 3vw, 28px);
 }
 
@@ -119,10 +143,10 @@ body {
   align-items: center;
   gap: 10px;
   margin-bottom: 16px;
-  font-size: 0.78rem;
+  font-size: 0.74rem;
   text-transform: uppercase;
-  letter-spacing: 0.16em;
-  color: #cad4c7;
+  letter-spacing: 0.19em;
+  color: #ccd7d0;
 }
 
 .bento-title::before {
@@ -130,24 +154,25 @@ body {
   width: 26px;
   height: 2px;
   background: var(--primary);
-  box-shadow: 0 0 14px rgba(184, 255, 101, 0.55);
+  box-shadow: 0 0 16px rgba(199, 255, 61, 0.7);
 }
 
 .bento-grid {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 14px;
 }
 
 .bento-card {
-  min-height: 190px;
+  grid-column: span 3;
+  min-height: 205px;
   align-items: flex-start;
   justify-content: space-between;
   text-align: left;
-  padding: 24px;
-  border-radius: 16px;
-  border-color: rgba(220, 255, 192, 0.1);
+  padding: 26px;
+  border-radius: 18px;
+  border-color: rgba(199, 255, 61, 0.1);
   background:
-    linear-gradient(145deg, rgba(255, 255, 255, 0.018), transparent 55%),
+    linear-gradient(145deg, rgba(255, 255, 255, 0.02), transparent 55%),
     var(--surface-card);
   overflow: hidden;
 }
@@ -159,58 +184,58 @@ body {
   height: 80px;
   right: -42px;
   bottom: -42px;
-  border: 1px solid rgba(184, 255, 101, 0.12);
+  border: 1px solid rgba(199, 255, 61, 0.14);
   border-radius: 50%;
   transition: transform 0.28s ease, border-color 0.28s ease;
 }
 
 .bento-card:hover {
-  transform: translateY(-5px);
+  transform: translateY(-6px);
   border-color: var(--border-strong);
   background:
-    linear-gradient(145deg, rgba(184, 255, 101, 0.055), transparent 58%),
-    #191f19;
-  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.28), var(--glow-blue);
+    linear-gradient(145deg, rgba(199, 255, 61, 0.065), transparent 58%),
+    #151b1b;
+  box-shadow: 0 24px 52px rgba(0, 0, 0, 0.34), var(--glow-blue);
 }
 
 .bento-card:hover::after {
   transform: scale(1.7);
-  border-color: rgba(184, 255, 101, 0.32);
+  border-color: rgba(199, 255, 61, 0.36);
 }
 
 .bento-main-card {
-  grid-column: span 2;
-  border-color: rgba(184, 255, 101, 0.24);
+  grid-column: span 6;
+  border-color: rgba(199, 255, 61, 0.28);
   background:
-    radial-gradient(circle at 86% 20%, rgba(184, 255, 101, 0.1), transparent 12rem),
+    radial-gradient(circle at 86% 20%, rgba(199, 255, 61, 0.13), transparent 13rem),
     linear-gradient(145deg, rgba(255, 255, 255, 0.022), transparent),
-    #171d17;
+    #151a18;
 }
 
 .bento-icon {
-  width: 48px;
-  height: 48px;
+  width: 52px;
+  height: 52px;
   margin: 0 0 12px;
-  border-radius: 13px;
-  border: 1px solid rgba(184, 255, 101, 0.14);
-  background: rgba(184, 255, 101, 0.06);
+  border-radius: 14px 14px 14px 5px;
+  border: 1px solid rgba(199, 255, 61, 0.18);
+  background: rgba(199, 255, 61, 0.07);
   color: var(--primary);
 }
 
 .bento-card h3 {
   width: 100%;
-  font-size: 1rem;
+  font-size: 1.02rem;
   line-height: 1.2;
-  letter-spacing: -0.02em;
-  color: #f7faf5;
+  letter-spacing: -0.028em;
+  color: #f8faf3;
 }
 
 .bento-card p {
   width: 100%;
   max-width: 34rem;
-  color: #9faa9d;
-  font-size: 0.78rem;
-  line-height: 1.55;
+  color: #9faca6;
+  font-size: 0.79rem;
+  line-height: 1.58;
 }
 
 .bento-main-badge,
@@ -218,9 +243,9 @@ body {
   top: 18px;
   right: 18px;
   left: auto;
-  border: 1px solid rgba(184, 255, 101, 0.22);
-  border-radius: 7px;
-  background: rgba(184, 255, 101, 0.1);
+  border: 1px solid rgba(199, 255, 61, 0.24);
+  border-radius: 8px;
+  background: rgba(199, 255, 61, 0.11);
   color: var(--primary-bright);
   padding: 4px 8px;
   font-size: 0.62rem;
@@ -284,7 +309,9 @@ body {
 }
 
 @media (max-width: 1180px) {
-  .bento-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .bento-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .bento-card { grid-column: span 2; }
+  .bento-main-card { grid-column: span 4; }
 }
 
 @media (max-width: 760px) {
@@ -305,6 +332,10 @@ body {
 
   .bento-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .bento-card {
+    grid-column: span 1;
   }
 
   .bento-main-card {
@@ -335,6 +366,7 @@ body {
   }
 
   .ayush-sign {
-    display: none;
+    --sig-h: 38px;
+    margin-left: 2px;
   }
 }
